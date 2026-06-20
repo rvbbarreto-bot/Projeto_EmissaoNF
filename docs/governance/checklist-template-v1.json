@@ -1,0 +1,48 @@
+{
+  "checklist_version": "v1-2026-04-23",
+  "title": "Checklist de ativação fiscal — NFS-e (piloto assistido)",
+  "effective_from": "2026-04-23",
+  "fiscal_validator_ref": "Polo fiscal interno Exeq — substituir por CRC/nome do contador parceiro ao formalizar sign-off.",
+  "items": [
+    {
+      "id": "regime_prestador",
+      "label_pt": "Regime tributário do CNPJ emissor (Simples Nacional, Lucro Presumido, Lucro Real, MEI, etc.) foi conferido com documentação e está coerente com o cadastro do tenant.",
+      "required": true
+    },
+    {
+      "id": "municipio_incidencia",
+      "label_pt": "Município de incidência/prestação e uso de eventual fallback de município do tomador foram revisados pelo contador e estão adequados ao caso concreto (sem presunção silenciosa).",
+      "required": true
+    },
+    {
+      "id": "codigo_servico",
+      "label_pt": "Código(s) de tributação (nacional e, se aplicável, municipal/LC 116) foram validados pelo contador para a natureza do serviço prestado.",
+      "required": true
+    },
+    {
+      "id": "aliquota_iss",
+      "label_pt": "Alíquota e base de cálculo do ISS utilizadas na emissão foram conferidas com fonte acordada (tabela municipal, orientação escrita do fisco ou decisão explícita do contador — não inferência automática plena do sistema).",
+      "required": true
+    },
+    {
+      "id": "retencao_iss",
+      "label_pt": "Tributação/retenção do ISS (incluindo tipo de retenção quando houver) está alinhada à orientação contábil registrada para o tomador e ao município.",
+      "required": true
+    },
+    {
+      "id": "tomador",
+      "label_pt": "Dados do tomador (CNPJ/CPF, razão social, endereço, município IBGE) foram validados para a operação.",
+      "required": true
+    },
+    {
+      "id": "credenciais_focus",
+      "label_pt": "Credenciais/certificado digital e vínculo Focus NFe estão válidos e associados ao CNPJ emissor correto.",
+      "required": true
+    },
+    {
+      "id": "limites_produto",
+      "label_pt": "O responsável fiscal declara ciência de que o software orquestra e valida parâmetros, não substitui parecer contábil nem legislação municipal integral, e que a autoridade de emissão é o provedor (Focus) após envio do payload.",
+      "required": true
+    }
+  ]
+}

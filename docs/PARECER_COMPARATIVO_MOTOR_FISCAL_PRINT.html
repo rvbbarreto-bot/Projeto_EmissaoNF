@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Parecer comparativo — motor fiscal</title>
+  <style>
+    :root { color-scheme: light; }
+    body { font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.45; max-width: 900px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; color: #111; font-size: 11pt; }
+    h1 { font-size: 1.35rem; border-bottom: 2px solid #222; padding-bottom: 0.35rem; }
+    h2 { font-size: 1.1rem; margin-top: 1.75rem; }
+    h3 { font-size: 1rem; margin-top: 1.25rem; }
+    p, li { margin: 0.5rem 0; }
+    ul { padding-left: 1.25rem; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; background: #f4f4f4; padding: 0.08em 0.28em; border-radius: 3px; }
+    table { width: 100%; border-collapse: collapse; margin: 0.75rem 0 1rem; font-size: 10pt; }
+    th, td { border: 1px solid #ccc; padding: 0.45rem 0.5rem; vertical-align: top; }
+    th { background: #f0f0f0; text-align: left; }
+    .meta { color: #444; font-size: 0.95rem; margin-bottom: 1.25rem; }
+    .hint { background: #fff8e6; border: 1px solid #e6c200; padding: 0.65rem 0.85rem; border-radius: 6px; margin: 1rem 0 1.5rem; font-size: 10pt; }
+    hr { border: none; border-top: 1px solid #ddd; margin: 1.5rem 0; }
+    footer { margin-top: 2rem; font-size: 9pt; color: #666; }
+    @media print {
+      body { padding: 0; max-width: none; font-size: 10pt; }
+      .hint { border-color: #999; background: #fff; }
+      a { color: #000; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <p class="hint"><strong>PDF:</strong> no Chrome ou Edge, use <kbd>Ctrl+P</kbd> → destino <strong>Salvar como PDF</strong> → Salvar.</p>
+
+  <h1>Parecer comparativo — análise interna × recomendações de produto (motor fiscal)</h1>
+  <div class="meta">
+    <p><strong>Projeto:</strong> Emissão NFS-e (V12, n8n + Focus NFe + fiscal-engine TypeScript)</p>
+    <p><strong>Documento:</strong> anexo vivo para comitê / produto / engenharia</p>
+    <p><strong>Data:</strong> 23/04/2026</p>
+  </div>
+
+  <h2>1. Objetivo deste documento</h2>
+  <p>Consolidar em um único arquivo:</p>
+  <ol>
+    <li><strong>Alinhamento</strong> entre a análise executiva detalhada (V12, regras fiscais, gaps) e o parecer resumido + matriz de riscos em <code>docs/COMITE_EMISSAO_NF_PARECER_E_ANEXO.md</code>.</li>
+    <li><strong>Decisão de arquitetura:</strong> motor fiscal “completo” interno × provedor externo × <strong>caminho híbrido recomendado</strong>.</li>
+    <li><strong>Backlog</strong> priorizado (P0–P2), executável pelo time técnico.</li>
+  </ol>
+
+  <h2>2. Convergência entre as análises</h2>
+  <table>
+    <thead><tr><th>Tema</th><th>Conclusão comum</th></tr></thead>
+    <tbody>
+      <tr><td><strong>V12 — descrição × competência</strong></td><td>Ganho material de risco; modos <code>off</code> / <code>warn</code> / <code>block</code> + aviso persistido + parâmetro por tenant.</td></tr>
+      <tr><td><strong>Natureza do sistema</strong></td><td>Emissor orquestrado com validações e parametrização; <strong>não</strong> plataforma tributária autônoma com matriz municipal integral.</td></tr>
+      <tr><td><strong>Parecer de escala</strong></td><td><strong>Piloto / comercial assistido:</strong> adequado. <strong>Escala ampla</strong> como “motor fiscal completo” sem matriz e governança: <strong>inadequado</strong>.</td></tr>
+      <tr><td><strong>Riscos centrais</strong></td><td>Alíquota/retenção/incidência; regime e cadastro do tenant; expectativa de que “o sistema decide imposto”; RTC/reforma em trilha cautelosa.</td></tr>
+      <tr><td><strong>Áreas (resumo)</strong></td><td>Operacional e técnico: aprováveis com observações. Fiscal e auditoria tributária “completa”: <strong>com restrições</strong> até matriz + checklist + relatório.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. Análise detalhada (por regra) vs. parecer de uma página</h2>
+  <p>A análise por itens <strong>3.1 a 3.7</strong> (regime, municípios, ISS, retenção, códigos, competência, RTC) é <strong>correta e necessária</strong> para o comitê: o documento de uma página resume o <strong>veredito</strong>; esta seção carrega o <strong>porquê</strong> item a item.</p>
+  <ul>
+    <li><strong>3.1 Regime tributário:</strong> envio e validação de formato ≠ validação do <strong>regime real</strong> da empresa; risco de parametrização errada do tenant.</li>
+    <li><strong>3.2 Municípios:</strong> validação IBGE e fluxos existem; <strong>fallback</strong> tomador/prestação pode ser fiscalmente perigoso sem regra contábil e sem trilha explícita ao usuário.</li>
+    <li><strong>3.3 Alíquota ISS:</strong> cálculo com parâmetros ≠ <strong>seleção automática correta</strong> sem tabela dinâmica auditável por município/serviço/regime.</li>
+    <li><strong>3.4 Retenção:</strong> aceitar tipo ≠ <strong>motor decisório seguro</strong> sem matriz e sem aprovação contábil por cenário.</li>
+    <li><strong>3.5 Códigos:</strong> avanço técnico relevante; aderência fiscal “completa” ainda <strong>parcial</strong> (semântica CNAE/LC 116 etc.).</li>
+    <li><strong>3.6 Competência:</strong> <strong>atendido</strong> com reforço V12 (principal ganho da versão).</li>
+    <li><strong>3.7 RTC:</strong> arquitetura preparada (<code>fiscal-engine</code>, fallback, trilha); <strong>não</strong> equivaler a conformidade definitiva com reforma tributária sem parecer jurídico/contábil e roadmap.</li>
+  </ul>
+
+  <h2>4. Motor fiscal interno × externo “homologado” — decisão recomendada</h2>
+  <h3>4.1 O que “homologado” costuma significar (NFS-e)</h3>
+  <p>Em muitos contextos, <strong>homologação</strong> da nota ocorre no <strong>ambiente do fisco + provedor</strong> (ex.: Focus) e na <strong>parametrização do contribuinte</strong>, não num “motor fiscal único” que cubra todas as municipalidades e exceções automaticamente.</p>
+  <p><strong>Trocar de provedor</strong> pode mitigar risco de <strong>API / disponibilidade / roadmap nacional</strong>, mas <strong>não remove</strong> a necessidade de <strong>matriz por CNPJ</strong>, <strong>checklist</strong> e <strong>responsabilidade contábil</strong>.</p>
+  <h3>4.2 Motor fiscal “completo” apenas interno</h3>
+  <p><strong>Não recomendado</strong> como substituto do provedor e da contabilidade no curto/médio prazo: custo legislativo, manutenção por NT/município/reforma, concentração de risco jurídico e operacional.</p>
+  <h3>4.3 Caminho híbrido (recomendado)</h3>
+  <ol>
+    <li><strong>Provedor de emissão</strong> (Focus ou alternativa avaliada): permanece como <strong>autoridade de envio/autorização</strong>.</li>
+    <li><strong>Motor interno de governança:</strong> matriz fiscal versionada, resolução de parâmetros, bloqueios, warnings, relatório de auditoria por NF, integração com V12 e <code>fiscal-engine</code> legado/RTC.</li>
+    <li><strong>Fontes externas complementares (faseada):</strong> bases licenciáveis e auditáveis, ou ERP do cliente — <strong>humano no loop</strong> onde a lei for ambígua ou local.</li>
+  </ol>
+
+  <h2>5. Backlog de desenvolvimentos (priorizado)</h2>
+  <h3>P0 — Antes de escalar número de CNPJs</h3>
+  <table>
+    <thead><tr><th>ID</th><th>Entrega</th><th>Objetivo</th></tr></thead>
+    <tbody>
+      <tr><td>P0-1</td><td><strong>Checklist fiscal obrigatório</strong> por tenant/CNPJ (persistido: quem, quando, versão)</td><td>Gate de ativação; evidência para comitê e auditoria.</td></tr>
+      <tr><td>P0-2</td><td><strong>Política</strong> <code>descricao_competencia_check</code>: padrão seguro para novos tenants; <code>block</code> para segmentos de risco</td><td>Alinha “modo block” à operação real.</td></tr>
+      <tr><td>P0-3</td><td><strong>Fallback município tomador:</strong> feature-flag por tenant, log, confirmação explícita na UX</td><td>Reduz risco fiscal.</td></tr>
+      <tr><td>P0-4</td><td><strong>Copy + manual:</strong> sistema aplica parâmetros aprovados; não substitui contador</td><td>Reduz mal-entendido comercial/operacional.</td></tr>
+    </tbody>
+  </table>
+  <h3>P1 — Comercial assistido “sólido”</h3>
+  <table>
+    <thead><tr><th>ID</th><th>Entrega</th><th>Objetivo</th></tr></thead>
+    <tbody>
+      <tr><td>P1-1</td><td><strong>Matriz fiscal versionada</strong> (município × serviço × regime [× tomador] × vigência × fonte)</td><td>Base para alíquota e tributação consistentes.</td></tr>
+      <tr><td>P1-2</td><td><strong>Motor de resolução</strong> interno: match da matriz → payload; ambiguidade → warn/block + motivo</td><td>Fecha gap “cálculo existe mas seleção não está comprovada”.</td></tr>
+      <tr><td>P1-3</td><td><strong>Regras de retenção</strong> na matriz + testes por cenário aprovado pelo contador</td><td>Formaliza o que hoje é “aceita parâmetro”.</td></tr>
+      <tr><td>P1-4</td><td><strong>Relatório de auditoria fiscal por NF</strong> (parâmetros, versão matriz, checklist, V12, trilha fiscal-engine, IDs Focus)</td><td>Legível para contador; escala multi-escritório.</td></tr>
+    </tbody>
+  </table>
+  <h3>P2 — Escala e qualidade</h3>
+  <table>
+    <thead><tr><th>ID</th><th>Entrega</th><th>Objetivo</th></tr></thead>
+    <tbody>
+      <tr><td>P2-1</td><td><strong>CNAE × serviço:</strong> listas permitidos/bloqueados por tenant</td><td>Incremental sem prometer LC 116 completa no dia 1.</td></tr>
+      <tr><td>P2-2</td><td><strong>Sugestão de divergência de regime</strong> (API cadastro CNPJ): nunca sobrescrever sem aprovação</td><td>Reduz erro de cadastro.</td></tr>
+      <tr><td>P2-3</td><td><strong>Gate de release</strong> workflow + migração SQL + testes</td><td>Regressão controlada.</td></tr>
+      <tr><td>P2-4</td><td><strong>Segundo provedor</strong> só como continuidade / DR</td><td>Resiliência sem confusão de papéis.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6. Síntese para voto do comitê</h2>
+  <p><strong>Aprovar continuidade</strong> em <strong>piloto comercial controlado</strong> com limite de escopo, acompanhamento contábil e <strong>validação por CNPJ</strong> antes de produção plena.</p>
+  <p><strong>Não aprovar</strong>, neste momento, a narrativa de <strong>“motor fiscal completo autônomo”</strong> ou <strong>auditoria tributária integral</strong> sem a camada P0–P1.</p>
+  <p><strong>Arquitetura:</strong> <strong>híbrido</strong> (provedor de emissão + <strong>motor interno de governança e dados</strong>).</p>
+
+  <h2>7. Referências no repositório</h2>
+  <ul>
+    <li><code>docs/COMITE_EMISSAO_NF_PARECER_E_ANEXO.md</code> — resumo de uma página + matriz R1–R10.</li>
+    <li><code>workflows/Emissor_NF_V12_Descricao_Competencia.json</code> (se existir no clone).</li>
+    <li><code>src/modules/fiscal-engine/</code></li>
+  </ul>
+
+  <footer>Documento para anexo de comitê. Fonte canônica em Markdown: <code>PARECER_COMPARATIVO_MOTOR_FISCAL.md</code>.</footer>
+</body>
+</html>

@@ -1,0 +1,74 @@
+{
+  "name": "Cobranca SaaS - Inbox (teste)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1f3b8c2-4d5e-6f70-a8b9-c0d1e2f30405",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "content": "## Cobrança SaaS — inbox\n\n**Ajuste a URL do HTTP Request** conforme onde o n8n roda:\n- Mesma rede Docker do compose: `http://cobranca_saas_api:3333/...`\n- n8n no host, API no Docker (porta 3333): `http://localhost:3333/...`\n- n8n em container, API no host Windows: `http://host.docker.internal:3333/...`\n\nHeaders obrigatórios: `x-tenant-id` (ex.: `demo`).\nSe usar `WEBHOOK_INBOX_SECRET` na API, inclua `x-webhook-secret`.\n\nRota: `POST /v1/inbox/webhooks`",
+        "height": 380,
+        "width": 420
+      },
+      "id": "b2e4c9d3-5f60-7182-b9c0-d1e2f3040506",
+      "name": "Leia-me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-520, -120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://cobranca_saas_api:3333/v1/inbox/webhooks",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-tenant-id",
+              "value": "demo"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"source\": \"n8n\",\n  \"event\": \"workflow_test\",\n  \"event_type\": \"import_json\",\n  \"charge_ref\": \"demo-ref-import\",\n  \"metadata\": {\n    \"workflow\": \"Cobranca SaaS - Inbox (teste)\",\n    \"note\": \"Edite a URL do no se n8n nao resolver cobranca_saas_api\"\n  }\n}",
+        "options": {}
+      },
+      "id": "c3f5d0e4-6a71-8293-c0d1-e2f304050607",
+      "name": "HTTP Cobranca Inbox",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 0]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Cobranca Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsVersion": 1
+  },
+  "tags": []
+}

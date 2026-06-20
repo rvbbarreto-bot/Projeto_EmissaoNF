@@ -1,0 +1,23 @@
+# Postgres local para desenvolvimento (API roda no host: `npm run dev`).
+# Uso: docker compose up -d
+# DATABASE_URL em .env deve apontar para localhost com usuário/senha/db abaixo.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: exeq_local
+      POSTGRES_PASSWORD: exeq_local_dev_only
+      POSTGRES_DB: emissao_nf
+    ports:
+      - "55432:5432"
+    volumes:
+      - exeq_emissao_nf_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exeq_local -d emissao_nf"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  exeq_emissao_nf_pg:

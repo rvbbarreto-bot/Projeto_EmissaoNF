@@ -1,0 +1,24 @@
+# PostgreSQL isolado para staging local / CI manual.
+# Uso: docker compose -f docker-compose.staging.yml up -d
+# Depois: copie .env.staging.example -> .env.staging, ajuste DATABASE_URL e rode npm run migrate com essa URL.
+
+services:
+  postgres-staging:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: exeq_staging
+      POSTGRES_PASSWORD: exeq_staging_local_only
+      POSTGRES_DB: exeq_staging
+    # Host 5435 evita conflito com outros Postgres locais (ex.: stack evo_* na 5433).
+    ports:
+      - "5435:5432"
+    volumes:
+      - exeq_pg_staging:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exeq_staging -d exeq_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  exeq_pg_staging:

@@ -1,0 +1,35 @@
+# Extensão vertical — Escritórios de advocacia (Brasil)
+extends: base.default.yaml
+version: 1
+
+vertical_key: legal
+
+terminology:
+  staff_label: "Advogado(a)"
+  contact_label: "Lead"
+  appointment_label: "Consulta"
+
+metadata_schema_staff:
+  optional_fields:
+    - key: oab
+      label: "OAB (UF + número)"
+      type: string
+    - key: areas_atuacao
+      label: "Áreas de atuação"
+      type: string
+
+ia:
+  humanization:
+    formality: "formal_leve"
+    tone_notes: |
+      - Tratar por último nome ou "senhor/senhora" conforme contexto.
+      - Evitar jargão jurídico até o usuário demonstrar familiaridade.
+      - Deixar claro que não há consultoria jurídica por mensagem automática.
+    closing_style: "oferecer próximo passo concreto (agendar, enviar doc, falar com humano)"
+
+compliance:
+  legal_disclaimer_template: |
+    As informações aqui não constituem consulta jurídica. Um profissional da equipe poderá analisar seu caso com a devida confidencialidade.
+
+channels:
+  default: whatsapp_chatwoot

@@ -1,0 +1,52 @@
+Epico;ID;Descricao;Wave_Plano;Status_Dev_Ops;Dono_Sugerido;Criterio_Aceite_Resumo;Artefacto_Referencia;Dependencias;Prioridade
+RESUMO GERENCIAL;—;Cliente aprovou entrega total piloto + Comite C1 liberado + sequencia OPS-02 OPS-03 OPS-05 QA-02 + B.2 e C.2;Plano §3-4;Em execucao ver PO_PRIORIDADE_POS_APROVACAO_CLIENTE.md;Gestor+PO+Comite;Evidencia staging + docs;docs/internal/PO_PRIORIDADE_POS_APROVACAO_CLIENTE.md;—;Meta
+Wave 1 Operacional;OPS-01;Chaves INTERNAL_AUTOMACAO_KEY / FISCAL_INTERNAL_KEY na API;W1;Feito dev — pendente validacao staging;DevOps;API responde pre-emit-check com 200 e chave valida;EXECUCAO.md §10;Postgres OK;P0
+Wave 1 Operacional;OPS-02;SAAS_CORE_BASE_URL + chave no n8n;W1;Pendente execucao staging;Eng n8n;Nó Code chama API de dentro da rede n8n;docs/internal/N8N_INTEGRACAO_WAVE1.md;OPS-01;P0
+Wave 1 Operacional;OPS-03;Snippet Wave1 + IF governance_ok antes do Focus;W1;Pendente execucao staging;Eng n8n;Staging: ramos true/false corretos;workflows/snippets/wave1-governance-gate.js;OPS-02;P0
+Wave 1 Operacional;OPS-04;strict_emission_enabled=true por tenant apos processo;W1;Pendente decisao PO;PO+BD;UPDATE apenas com sign-off;RUNBOOK_PILOTO_WAVE1_STRICT.md;Checklist+termos;P0
+Wave 1 Operacional;OPS-05;Bateria pos-implementacao T1-T5 + N1-N3 staging;W1;Pendente execucao QA;QA+Eng;Sign-off doc WAR_ROOM;docs/internal/WAR_ROOM_E_ACOMPANHAMENTO_WAVE1.md;OPS-01 a 03;P0
+A Governanca;A.1;Checklist fiscal + gate pre-emissao (backend);W1;Feito dev — pendente validacao staging;Eng;strict on bloqueia sem checklist/termos;src/nf-emissao + mig 012;Postgres;P0
+A Governanca;A.2;Politica V12 descricao x competencia por segmento;W1-W2;Feito nucleo TS — homologacao fiscal pendente;Eng+Fiscal;Segmentos com block configuravel;descricao-competencia + tenant policy;Motor fiscal;P1
+A Governanca;A.3;Fallback municipio tomador sob controle UX+log;W1-W2;Feito nucleo tenant+gate — UX motor pendente;Eng;Desligavel por tenant + rastro;automacao.tenants fiscal_allow_*;A.1;P1
+A Governanca;A.4;Termos e limites em jornada + vendas alinhado juridico;W1;Parcial — copy juridico pendente;PO+Juridico;Copy + versao aceite;ACEITE_TERMOS + TERMOS_PRODUTO;API accept-terms;P0
+A Governanca;A.5;Runbook incidente rollback n8n/DB;W1;Feito doc — drill pendente Ops;Ops+Eng;On-call restaura versao estavel;RUNBOOK + EXECUCAO + WAR_ROOM;OPS;P0
+B Matriz fiscal;B.1;Modelo dados matriz fiscal versionada;W2;Feito nucleo mig 013;Eng+Fiscal;Tabela fiscal_parameter_matrix_row;db/migrations/013_fiscal_parameter_matrix_stub.sql;B.2;P1
+B Matriz fiscal;B.2;Importacao CSV/API + preview publicacao;W2;Feito dev preview apply interno — homologacao fiscal staging;Eng+Fiscal;POST csv-preview e csv-apply + parser;docs/internal/API_MATRIZ_FISCAL_CSV_B2.md;B.1 mig 013;P1
+B Matriz fiscal;B.3;Motor resolucao 0 ou >1 match warn/block;W2;Feito nucleo TS;Eng;Codigos MATRIX_*;resolve-parameter-matrix.ts + tests;B.1;P1
+B Matriz fiscal;B.4;Retencao na matriz + testes homologacao;W2-W3;Pendente;Fiscal+Eng;Casos viram testes auto;—;B.3;P2
+B Matriz fiscal;B.5;Congruencia n8n mesma versao matriz;W2;Pendente;Eng;Sem divergencia TS vs fluxo;—;B.3;P1
+C Auditoria;C.1;Relatorio por NF com parametros e versoes;W2-W3;Feito dev listagem interna — UI futura;Eng;GET fiscal-audit-log admin;internal-admin-router;006 fiscal_audit_log;P1
+C Auditoria;C.2;Trilha legivel glossario codigos;W2-W3;Feito doc V1 — revisao CS fiscal pendente;PO+Eng;Suporte le codigos PRE_EMIT MATRIX logs;docs/support/FISCAL_GOVERNANCE_CODES_GLOSSARY_V1.md;C.1;P2
+D Fiscal ampliado;D.1;CNAE x servico por tenant;W3;Pendente;Eng;Lista allow/block;—;B.3;P2
+D Fiscal ampliado;D.2;Sugestao divergencia regime sem sobrescrever;W3+;Pendente;Eng;Confirmacao explicita;—;D.1;P2
+D Fiscal ampliado;D.3;Roadmap RTC feature flags documentado;W3+;Parcial;Eng;force_legacy testado;fiscal-engine + docs;Comite;P2
+E Plataforma SaaS;E.1;Provisionamento tenant real (nao mock);W3;Feito dev POST automacao-tenants — OPS valida;Eng;POST /internal/admin/automacao-tenants;WAR_ROOM_SPRINT_PLANILHA.md;Postgres 012;P1
+E Plataforma SaaS;E.2;Admin interno suspender health listar;W1;Feito dev — pendente validacao staging;Eng;suspend + health + metrics + audit;internal-admin-router;PLATFORM_ADMIN_TOKEN;P0
+E Plataforma SaaS;E.3;Feature flags por tenant auditados;W3;Parcial;Eng;Toggles persistidos;DB policy fields;E.1;P1
+E Plataforma SaaS;E.4;RLS + integracao CI cross-tenant opcional;W1-W2;Parcial;Eng;Pipeline DATABASE_URL;cross-tenant.integration;E.1;P1
+E Plataforma SaaS;E.5;API publica OpenAPI rate limit;W4;Parcial OpenAPI sem rate limit processo;Eng;GET /v1/openapi.json;openapi-document.ts;gateway recomendado;P2
+F Observabilidade;F.1;Logs estruturados + correlation id;W1;Feito;Eng;Rastrear solicitacao;structured-log;—;P0
+F Observabilidade;F.2;Metricas dashboard sucesso Focus latencia;W2+;Feito dev endpoint minimo — dashboard futuro;DevOps+Eng;GET /internal/admin/metrics;internal-admin-router;F.1;P2
+F Observabilidade;F.3;Backup restore testado RPO/RTO;W1-W2;Parcial doc minimo;Ops;RUNBOOK restore staging;RUNBOOK_BACKUP_RESTORE_F3_MIN.md;Infra;P1
+F Observabilidade;F.4;LGPD DPA registo tratamento;W2+;Parcial checklist interno;Juridico;LGPD_PROCESSO_MINIMO_F4.md;docs/legal;—;P2
+F Observabilidade;F.5;Gestao segredos rotacao;W1+;Parcial;DevOps;Sem segredo em repo;gitignore + env;—;P1
+G Negocio SaaS;G.1;Planos limites NFs usuarios enforcement;W3;Parcial;billing-core;Backend enforcement;billing-router;E.1;P2
+G Negocio SaaS;G.2;Faturamento cartao boleto PIX;W4;Parcial roadmap doc;Prod+Eng;G2_G3_ROADMAP.md;docs/sales;G.1;P2
+G Negocio SaaS;G.3;Onboarding pago checkout;W4;Parcial roadmap doc;Prod;G2_G3_ROADMAP.md;docs/sales;E.1 G.2;P2
+H Experiencia;H.1;Portal cliente status NF downloads;W3;Parcial;Eng;Leitura cobrancas/NF;portal-router;Portal DB;P2
+H Experiencia;H.2;Base conhecimento erros Focus;W3+;Parcial stub;CS;FOCUS_ERROR_KB_STUB.md;docs/support;C.2;P3
+H Experiencia;H.3;Niveis permissao admin vs operador;W3;Parcial;Eng;RBAC portal;membership;H.1;P2
+I Continuidade;I.1;DR segundo provedor plano;W4+;Parcial doc minimo;Arquiteto;DR_PLANO_MINIMO_I1.md;docs/operations;C.1;P3
+I Continuidade;I.2;Contrato SLA Focus owner changelog NT;W2+;Parcial checklist;Comercial;I2_SLA_FOCUS_CHECKLIST.md;docs/sales;—;P2
+P1 Produto;PRD-01;Versao termos + evidencia aceite;W1;Feito doc — revisao juridica pendente;PO+Juridico;Versao canonica;ACEITE_TERMOS_VERSAO_EVIDENCIA.md;—;P0
+P1 Produto;PRD-02;Runbook piloto estrito;W1;Feito doc — operacao validar;PO+CS;Fluxo completo;RUNBOOK_PILOTO_WAVE1_STRICT.md;—;P0
+P1 Produto;PRD-03;FAQ escritorio;W1;Feito doc;CS;FAQ publicavel;FAQ_ESCRITORIO_WAVE1.md;—;P1
+P1 Produto;PRD-03b;Guia cliente piloto;W1;Feito doc;PO;Partilha externa;docs/clientes/WAVE1_GUIA_PILOTO.md;—;P1
+P1 Qualidade;QA-01;Teste integracao governance Postgres;W1;Feito;Eng;Wave1 integration test;emission-governance-wave1.integration.test.ts;012 ou init SQL;P0
+P1 Qualidade;QA-01b;CI job integration-governance;W1;Feito;Eng;GitHub Actions;ci.yml;—;P1
+P1 Qualidade;QA-02;Matriz regressao n8n executada staging;W1;Pendente execucao;QA;Matriz assinada;MATRIZ_REGRESSAO_N8N_WAVE1.md;OPS-03;P0
+P2 Radar;RD-01;Default strict novo piloto SQL hook;W1;Feito dev;Eng;insert + seed + mock;automacao-tenant-insert.ts;E.1 futuro;P2
+P2 Radar;RD-02;Assinatura eletronica termos roadmap;W2+;Roadmap doc;PO+Jur;Discovery;RD02_ASSINATURA_ELETRONICA_ROADMAP.md;—;P3
+P2 Radar;RD-03;Motor fiscal matriz municipios Wave2;W2;Radar;PO+Fiscal;Comunicacao limites;P2_RADAR_MOTOR_FISCAL.md;B.*;P2
+Coordenacao;COORD-01;War room criterios bateria testes;W1;Feito doc;Gestor;WAR_ROOM + SPRINT planilha;WAR_ROOM_E_ACOMPANHAMENTO_WAVE1.md;—;P0
+Coordenacao;COORD-02;Revisao equipa linha a linha CSV;Uma vez;Pendente workshop pos-staging verde;PO+Todos;Nenhuma linha P0 sem dono;esta planilha;OPS-05;P0

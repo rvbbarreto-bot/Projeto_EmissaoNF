@@ -1,0 +1,15 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Arquivos de exemplo e docs com placeholders"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)docs/.*\.md$''',
+  '''(^|/)tests/.*\.test\.ts$''',
+  '''(^|/)Emissor NF - 160426_V7\.json$'''
+]
+regexes = [
+  '''idem-[a-zA-Z0-9_-]+'''
+]
+

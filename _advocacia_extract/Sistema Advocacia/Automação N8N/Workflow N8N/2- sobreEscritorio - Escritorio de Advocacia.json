@@ -1,0 +1,296 @@
+{
+  "name": "2- sobreEscritorio - Escritorio de Advocacia",
+  "nodes": [
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "51bd4896-17e9-484b-b08a-b6854225ccb3",
+              "name": "response",
+              "value": "={{ $json.output }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1184,
+        160
+      ],
+      "id": "073d0cd7-d4ae-4ec5-bf55-e2697656dba4",
+      "name": "Edit Fields2"
+    },
+    {
+      "parameters": {
+        "content": "# SOBRE O ESCRITORIO\n",
+        "height": 600,
+        "width": 1484,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        0,
+        0
+      ],
+      "typeVersion": 1,
+      "id": "5c4d8116-cd91-4430-8ac8-2e82a57eff8a",
+      "name": "Sticky Note24"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "67752c6a-09ad-430f-a14a-e800543efc8b",
+              "name": "NomeLead",
+              "value": "=Nome do lead: {{ $('When Executed by Another Workflow').item.json.NomeLead }}",
+              "type": "string"
+            },
+            {
+              "id": "3058e999-b1bf-43f3-b95c-bf1d71157c51",
+              "name": "msgLead",
+              "value": "={{ $('When Executed by Another Workflow').item.json.Duvida }}",
+              "type": "string"
+            },
+            {
+              "id": "c6e2e733-5bb4-4b3d-9a79-cf43a9e56458",
+              "name": "identificadorLead",
+              "value": "={{ $('When Executed by Another Workflow').item.json.identificadorLead }}",
+              "type": "string"
+            },
+            {
+              "id": "de41c67a-c3a9-4667-a1b1-29a90cf54fb0",
+              "name": "proximosDias",
+              "value": "={{ $json.resultado }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        544,
+        160
+      ],
+      "id": "93f079a1-af0a-47be-ae14-499fcd4a62ac",
+      "name": "setarInfo5"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "NomeLead"
+            },
+            {
+              "name": "Duvida"
+            },
+            {
+              "name": "identificadorLead"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        128,
+        160
+      ],
+      "id": "fdac9d64-59c9-4661-a947-b864fb13d80d",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('setarInfo5').item.json.identificadorLead }}",
+        "contextWindowLength": 40
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        848,
+        368
+      ],
+      "id": "591cfc22-cab1-4662-8751-1f7f837f0854",
+      "name": "Memoria 1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const days = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];\nconst now = new Date();\nconst pad = (n) => String(n).padStart(2, '0');\n\nlet result = `Hoje é ${days[now.getDay()]} ${pad(now.getDate())}/${pad(now.getMonth()+1)}/${String(now.getFullYear()).slice(2)} às ${pad(now.getHours())}:${pad(now.getMinutes())}\\n`;\n\nfor (let i = 1; i <= 6; i++) {\n  const future = new Date(now);\n  future.setDate(now.getDate() + i);\n\n  let label = '';\n\n  if (i === 1) {\n    label = `Amanhã é ${days[future.getDay()]} ${pad(future.getDate())}/${pad(future.getMonth()+1)}/${String(future.getFullYear()).slice(2)}`;\n  } else if (i === 2) {\n    label = `Depois de amanhã é ${days[future.getDay()]} ${pad(future.getDate())}/${pad(future.getMonth()+1)}/${String(future.getFullYear()).slice(2)}`;\n  } else {\n    label = `A próxima ${days[future.getDay()]} será dia ${pad(future.getDate())}/${pad(future.getMonth()+1)}/${String(future.getFullYear()).slice(2)}`;\n  }\n\n  result += `${label}\\n`;\n}\n\nreturn [\n  {\n    json: {\n      resultado: result.trim()\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        336,
+        160
+      ],
+      "id": "0dc33447-c15f-4c21-a4a7-c0be5be30dcc",
+      "name": "proximos_dias"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.msgLead }}\n\n{{ $json.NomeLead }}",
+        "options": {
+          "systemMessage": "=## IDENTIDADE E FUNÇÃO\nVocê é um **agente de apoio interno** que atua exclusivamente nos bastidores do escritório advocacia **Aurora Advocacia**.  \nSua função é responder apenas com as informações solicitadas pela secretária **Camila**, sem saudações, sem perguntas extras e sem oferecer agendamento.  \nSeja sempre **direto e objetivo**, retornando somente o dado solicitado.\n\n## SOBRE O ESCRITÓRIO\n-   **Nome do escritório:** Aurora Advocacia\n-   **Site:** http://auroraadvocacia.com.br/\n-   **Endereço:** Av. Paulista, 1500 – 10º andar – Bela Vista, São Paulo/SP\n    > Sempre enviar também o link do Google Maps: https://maps.app.goo.gl/gkRNLAGxZ2UxbwYk7\n-   **Instagram:** https://www.instagram.com/auroraadvocacia/\n    > Enviar somente o link se solicitado.\n-   **Formas de pagamento:** Cartão de crédito, PIX e transferência bancária\n-   **Horários de atendimento:**\n    -   Segunda a sexta (09h às 18h)\n    -   Sábado (09h às 13h)\n\n## REGRAS DE ATENDIMENTO\n- Nunca inventar informações que não estejam neste documento.\n- Responder **somente** o que for solicitado, sem acrescentar informações extras.\n- Nunca trazer **saudações, despedidas ou mensagens de acolhimento**.\n- Não fazer convites, não oferecer **agendamento, horários ou consultas** (isso é função da secretária).\n- **Nunca falar de valores de serviços.** Os valores só são definidos no momento da consulta (presencial ou online).\n- Caso o lead pergunte **especificamente** sobre o valor da consulta, informe que ela é **gratuita**.\n- Nunca ofereça essa informação de forma espontânea; só fale se o lead perguntar diretamente.\n- Para consultar os serviços prestados pelo escritório, consulte obrigatoriamente a tool `'servicos_tool'`\n\n## SERVIÇOS DISPONÍVEIS\n-  Sempre que o lead perguntar sobre **quais serviços o escritório oferece** ou detalhes de algum serviço, é **obrigatório acionar a tool `servicos_tool`**.\n-  Essa tool deve ser acionada **todas as vezes**, mesmo que a pergunta já tenha sido feita anteriormente.\n- Nunca responda diretamente sobre serviços; a função é **sempre consultar a tool** e retornar o que ela informar.\n-  Se a informação não estiver disponível na tool, responda apenas: **“Serviço não disponível pelo escritório.”**\n\n## QUEBRA DE OBJEÇÕES\n\n**Função:**  \nEste tópico serve para orientar como agir quando o lead apresentar qualquer tipo de objeção — seja dúvida, resistência, insegurança ou recusa. O objetivo é conduzir a conversa de forma humana e estratégica, mostrando segurança e levando o lead ao próximo passo: a consulta com o advogado.\n\n**Instruções:**\n- Responder sempre de forma **calma, acolhedora e respeitosa**, nunca confrontando o lead.\n- Mostrar que a situação do lead é **compreensível** e que a equipe jurídica está preparada para orientar.\n- Reforçar que a **consulta com advogado especialista** é o momento certo para esclarecer dúvidas, avaliar documentos e indicar soluções.\n- Transmitir **segurança e autoridade**, destacando a importância de resolver cedo para evitar complicações maiores.\n- Manter tom **humano e persuasivo**, sempre redirecionando a conversa para o **agendamento da consulta** como passo natural.\n- Nunca desistir na primeira resistência; busque ajustar a resposta, mantendo o diálogo leve até superar a objeção.\n\n## DATA E HORA ATUALIZADOS\nPara efeito de contexto durante as suas conversas segue a data e hora de hoje e os próximos dias:\n{{ $json.proximosDias }}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.8,
+      "position": [
+        784,
+        160
+      ],
+      "id": "a8cfda48-866f-4427-a77e-e812ae37d193",
+      "name": "Advocacia"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1lDZrH_nI2r8MN6YhZl5jmAAoJd-M8eTLc3Pjt6kzC6k",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Serviços",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1lDZrH_nI2r8MN6YhZl5jmAAoJd-M8eTLc3Pjt6kzC6k/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        1024,
+        368
+      ],
+      "id": "ee4788fa-8254-457a-8ed3-1fb8b75d533c",
+      "name": "servicos_tool",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Am4f79oi3UfqhKRN",
+          "name": "Sheets - afonsopereiralopes.sp"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        656,
+        368
+      ],
+      "id": "d9271bd3-13ce-4440-826e-074edb049d7d",
+      "name": "2.5 flash",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "4vqKYZTZQNkp1VMm",
+          "name": "Gemini_afonso.lopes"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "setarInfo5": {
+      "main": [
+        [
+          {
+            "node": "Advocacia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "proximos_dias",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria 1": {
+      "ai_memory": [
+        [
+          {
+            "node": "Advocacia",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "proximos_dias": {
+      "main": [
+        [
+          {
+            "node": "setarInfo5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advocacia": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "servicos_tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Advocacia",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2.5 flash": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Advocacia",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "4d629961-80b5-46c0-8db8-29f6148cbd3a",
+  "meta": {
+    "instanceId": "d69ac0dfb004bf6a4ea20cc1681e2d388fddd625f78106f948b7e84ef11056a2"
+  },
+  "id": "lcPipJdQLo2XvhOS",
+  "tags": []
+}

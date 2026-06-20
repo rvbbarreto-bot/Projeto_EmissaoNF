@@ -1,0 +1,2234 @@
+{
+  "name": "Emissor NF - V9.1 Pos-Retorno NF",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "62ab0083-2ad9-46f0-9189-6f1cbf955304",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -4448,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "options": {}
+      },
+      "id": "805a8525-f561-4917-9d61-497d1dd8d895",
+      "name": "Webhook Evolution",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -4704,
+        800
+      ],
+      "webhookId": "8e6347a9-d191-4d34-af37-bd25188860d8"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "93a52c57-c97d-4c56-85a4-78888803a654",
+      "name": "Entrada Simulada",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -4240,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const req = $json || {};\nconst body = req.body || {};\nconst data = body.data || {};\nconst key = data.key || {};\nconst msg = data.message || {};\n\nconst chatId =\n  key.remoteJid ||\n  key.remoteJidAlt ||\n  data.remoteJid ||\n  '';\n\nconst nomeContato =\n  data.pushName ||\n  '';\n\nconst textoUsuario =\n  msg.conversation ||\n  msg.extendedTextMessage?.text ||\n  msg.imageMessage?.caption ||\n  msg.videoMessage?.caption ||\n  msg.documentMessage?.caption ||\n  '';\n\nconst fromMe = Boolean(\n  key.fromMe === true ||\n  data.key?.fromMe === true ||\n  body.key?.fromMe === true\n);\n\nreturn [\n  {\n    json: {\n      chat_id: String(chatId || '').trim(),\n      nome_contato: String(nomeContato || '').trim(),\n      texto_usuario: String(textoUsuario || '').trim(),\n      mensagem_do_bot: fromMe,\n      payload_original: req,\n      recebido_em: new Date().toISOString(),\n      webhook_meta: req.webhook_meta || {},\n    }\n  }\n];"
+      },
+      "id": "70a889ab-2ee0-4fdb-8486-6b5051ef5a01",
+      "name": "Normalizar Entrada",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -3952,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  '{{ $json.chat_id_sql }}' AS chat_id,\n  '{{ $json.context_key_sql }}' AS context_key,\n  COALESCE(etapa, 'novo') AS etapa,\n  COALESCE(dados_parciais, '{}'::jsonb) AS dados_parciais,\n  COALESCE(ultima_pergunta, '') AS ultima_pergunta,\n  COALESCE(status_atendimento, 'ativo') AS status_atendimento\nFROM automacao.contexto_nf\nWHERE chat_id = '{{ $json.context_key_sql }}'\n\nUNION ALL\n\nSELECT\n  '{{ $json.chat_id_sql }}' AS chat_id,\n  '{{ $json.context_key_sql }}' AS context_key,\n  'novo' AS etapa,\n  '{}'::jsonb AS dados_parciais,\n  '' AS ultima_pergunta,\n  'ativo' AS status_atendimento\nWHERE NOT EXISTS (\n  SELECT 1 FROM automacao.contexto_nf WHERE chat_id = '{{ $json.context_key_sql }}'\n)\n\nLIMIT 1;",
+        "options": {}
+      },
+      "id": "d540dbf3-54ba-4022-ba49-6afc12e938c5",
+      "name": "Buscar Contexto",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -3760,
+        848
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const atual = $json || {};\nconst raw = atual.choices?.[0]?.message?.content || '{}';\n\nlet parsed = {};\ntry {\n  parsed = JSON.parse(raw);\n} catch (e) {\n  parsed = {\n    intent: 'informar_dados'\n  };\n}\n\nreturn [\n  {\n    json: {\n      ...atual,\n      extraido: parsed\n    }\n  }\n];"
+      },
+      "id": "21e4cf0a-b84b-4d3a-aa70-e134ca7842a4",
+      "name": "Parse IA",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -2848,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const entradaNode = $items('Normalizar Entrada', 0, 0);\nconst entrada = entradaNode?.length ? entradaNode[0].json : {};\n\nconst contextoNode = $items('Buscar Contexto', 0, 0);\nconst contexto = contextoNode?.length ? contextoNode[0].json : {};\n\nconst atual = $json || {};\nconst extraidoOriginal = atual.extraido || {};\nconst acaoContexto = atual.acao_contexto || 'ignorar_contexto';\n\nlet dadosParciais = contexto.dados_parciais || {};\nlet etapa = contexto.etapa || 'novo';\n\nif (acaoContexto === 'resetar' || acaoContexto === 'ignorar_contexto') {\n  dadosParciais = {};\n  if (acaoContexto === 'resetar') etapa = 'novo';\n}\n\nconst textoUsuario = String(entrada.texto_usuario || atual.texto_usuario || '').trim();\nconst intent = extraidoOriginal.intent || atual.intent || 'informar_dados';\nconst extraido = { ...extraidoOriginal };\n\nfunction extrairPorRotulo(texto) {\n  const normalized = String(texto || '').replace(/\\r/g, '');\n  const linhas = normalized.split('\\n');\n  const resultado = {};\n\n  const mapa = [\n    { campo: 'nome_tomador', labels: ['cliente', 'nome do cliente'] },\n    { campo: 'cpf_cnpj', labels: ['documento', 'cpf/cnpj', 'cpf cnpj', 'cpf', 'cnpj'] },\n    { campo: 'valor', labels: ['valor', 'valor do serviço', 'valor do servico'] },\n    { campo: 'servico', labels: ['tipo de serviço', 'tipo de servico', 'serviço', 'servico'] },\n    { campo: 'descricao', labels: ['descrição do serviço', 'descricao do serviço', 'descrição', 'descricao'] },\n    { campo: 'data', labels: ['data da prestação', 'data da prestacao', 'data'] },\n    { campo: 'codigo_servico', labels: ['código do serviço', 'codigo do serviço', 'código do servico', 'codigo do servico'] },\n    { campo: 'codigo_tributario_municipio', labels: ['código tributário do município', 'codigo tributario do municipio'] },\n    { campo: 'natureza_operacao', labels: ['natureza da operação', 'natureza da operacao'] },\n    { campo: 'regime_tributario', labels: ['regime tributário', 'regime tributario'] },\n    { campo: 'codigo_municipio_prestacao', labels: ['código do município da prestação', 'codigo do municipio da prestacao'] },\n    { campo: 'tomador_logradouro', labels: ['logradouro do tomador'] },\n    { campo: 'tomador_numero', labels: ['número do tomador', 'numero do tomador'] },\n    { campo: 'tomador_complemento', labels: ['complemento do tomador'] },\n    { campo: 'tomador_bairro', labels: ['bairro do tomador'] },\n    { campo: 'tomador_codigo_municipio', labels: ['código do município do tomador', 'codigo do municipio do tomador'] },\n    { campo: 'tomador_uf', labels: ['uf do tomador'] },\n    { campo: 'tomador_cep', labels: ['cep do tomador'] },\n    { campo: 'tomador_email', labels: ['email do tomador', 'e-mail do tomador'] },\n    { campo: 'c_ind_op', labels: ['cindop'] },\n    { campo: 'ind_zfm_alc', labels: ['indzfmalc'] },\n  ];\n\n  function normalizeLabel(s) {\n    return String(s || '')\n      .normalize('NFD')\n      .replace(/[\\u0300-\\u036f]/g, '')\n      .toLowerCase()\n      .trim();\n  }\n\n  for (const linha of linhas) {\n    const match = linha.match(/^\\s*([^:]+?)\\s*:\\s*(.+?)\\s*$/);\n    if (!match) continue;\n\n    const label = normalizeLabel(match[1]);\n    const valor = String(match[2] || '').trim();\n    if (!valor) continue;\n\n    const item = mapa.find(m => m.labels.some(l => normalizeLabel(l) === label));\n    if (item) {\n      resultado[item.campo] = valor;\n    }\n  }\n\n  return resultado;\n}\n\nconst rotulado = extrairPorRotulo(textoUsuario);\nconst usarContexto = acaoContexto === 'reutilizar' || acaoContexto === 'manter_parcial';\nconst faltantesContexto = Array.isArray(atual.faltantes_contexto) ? atual.faltantes_contexto : [];\n\nfunction mergeCampo(nome) {\n  const respostaSimplesUnica =\n    acaoContexto === 'manter_parcial' &&\n    faltantesContexto.length === 1 &&\n    Object.keys(rotulado || {}).length === 0 &&\n    textoUsuario &&\n    !textoUsuario.includes(':');\n\n  if (rotulado[nome]) return rotulado[nome];\n  if (extraido[nome]) return extraido[nome];\n\n  if (respostaSimplesUnica && faltantesContexto[0] === nome) {\n    return textoUsuario;\n  }\n\n  return usarContexto ? (dadosParciais[nome] || '') : '';\n}\n\nfunction mergeCampoOuPadrao(nome, nomePadrao) {\n  const valor = mergeCampo(nome);\n  if (String(valor || '').trim() !== '') return valor;\n  return String(atual[nomePadrao] || contexto[nomePadrao] || '').trim();\n}\n\nreturn [\n  {\n    json: {\n      ...entrada,\n      ...contexto,\n      ...atual,\n      extraido,\n      extraido_rotulado: rotulado,\n      intent,\n      etapa,\n      dados_parciais: dadosParciais,\n      nome_tomador: mergeCampo('nome_tomador'),\n      cpf_cnpj: mergeCampo('cpf_cnpj'),\n      valor: mergeCampo('valor'),\n      servico: mergeCampoOuPadrao('servico', 'servico_padrao'),\n      descricao: mergeCampo('descricao'),\n      data: mergeCampo('data'),\n      codigo_servico: mergeCampo('codigo_servico'),\n      codigo_tributario_municipio: mergeCampoOuPadrao('codigo_tributario_municipio', 'codigo_tributario_municipio_padrao'),\n      natureza_operacao: mergeCampoOuPadrao('natureza_operacao', 'natureza_operacao_padrao'),\n      regime_tributario: mergeCampoOuPadrao('regime_tributario', 'regime_tributario_padrao'),\n      codigo_municipio_prestacao: mergeCampo('codigo_municipio_prestacao') || String(atual.codigo_municipio_prestacao_padrao || '').trim(),\n      tomador_logradouro: mergeCampo('tomador_logradouro'),\n      tomador_numero: mergeCampo('tomador_numero'),\n      tomador_complemento: mergeCampo('tomador_complemento'),\n      tomador_bairro: mergeCampo('tomador_bairro'),\n      tomador_codigo_municipio: mergeCampo('tomador_codigo_municipio'),\n      tomador_uf: mergeCampo('tomador_uf'),\n      tomador_cep: mergeCampo('tomador_cep'),\n      tomador_email: mergeCampo('tomador_email'),\n      c_ind_op: mergeCampo('c_ind_op'),\n      ind_zfm_alc: mergeCampo('ind_zfm_alc'),\n      chat_id: entrada.chat_id || atual.chat_id_original || atual.chat_id || '',\n      chat_id_original: entrada.chat_id || atual.chat_id_original || atual.chat_id || '',\n      context_key: atual.context_key || contexto.context_key || contexto.chat_id || ''\n    }\n  }\n];"
+      },
+      "id": "1014a2c8-9eab-4eb5-9416-92835684fb0f",
+      "name": "Merge Dados",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -2288,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "confirmacao-direta",
+              "leftValue": "={{ $json.etapa === 'aguardando_confirmacao' && /^(confirmar|confirmo|ok|sim|pode emitir|pode gerar|autorizar|segue|pode prosseguir)$/i.test(($json.texto_usuario || '').trim()) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a10273c2-25ad-4b6e-933d-d9cefb4536f8",
+      "name": "Cliente Confirmou?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2144,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = $json;\n\nconst obrigatorios = [\n  \"nome_tomador\",\n  \"cpf_cnpj\",\n  \"valor\",\n  \"descricao\",\n  \"data\",\n  \"codigo_servico\",\n  \"codigo_municipio_prestacao\"\n];\n\nconst faltantes = [];\n\nfunction nomeValido(nome) {\n  const n = String(nome || '').trim();\n  if (!n) return false;\n  if (n.length < 3) return false;\n  if (/^(teste|xxx|nome|nome do cliente|cliente)$/i.test(n)) return false;\n  return true;\n}\n\nfor (const campo of obrigatorios) {\n  const v = d[campo];\n\n  if (\n    v === undefined ||\n    v === null ||\n    String(v).trim() === '' ||\n    (campo === 'nome_tomador' && !nomeValido(v))\n  ) {\n    faltantes.push(campo);\n  }\n}\n\n// valida formato do município da prestação (IBGE - 7 dígitos)\nif (\n  d.codigo_municipio_prestacao &&\n  !/^\\d{7}$/.test(String(d.codigo_municipio_prestacao).replace(/\\D/g, ''))\n) {\n  if (!faltantes.includes('codigo_municipio_prestacao')) {\n    faltantes.push('codigo_municipio_prestacao');\n  }\n}\n\nreturn [\n  {\n    json: {\n      ...d,\n      faltantes,\n      completo: faltantes.length === 0\n    }\n  }\n];"
+      },
+      "id": "85b8a08c-cfe2-49b2-81fc-0570ac448aac",
+      "name": "Validar Antes Emitir",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1968,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = $json;\n\nconst obrigatorios = [\n  \"nome_tomador\",\n  \"cpf_cnpj\",\n  \"valor\",\n  \"descricao\",\n  \"data\",\n  \"codigo_servico\",\n  \"codigo_municipio_prestacao\"\n];\n\nconst faltantes = [];\n\nfunction nomeValido(nome) {\n  const n = String(nome || '').trim();\n  if (!n) return false;\n  if (n.length < 3) return false;\n  if (/^(teste|xxx|nome|nome do cliente|cliente)$/i.test(n)) return false;\n  return true;\n}\n\nfor (const campo of obrigatorios) {\n  const v = d[campo];\n\n  if (\n    v === undefined ||\n    v === null ||\n    String(v).trim() === '' ||\n    (campo === 'nome_tomador' && !nomeValido(v))\n  ) {\n    faltantes.push(campo);\n  }\n}\n\n// valida formato do município da prestação (IBGE - 7 dígitos)\nif (\n  d.codigo_municipio_prestacao &&\n  !/^\\d{7}$/.test(String(d.codigo_municipio_prestacao).replace(/\\D/g, ''))\n) {\n  if (!faltantes.includes('codigo_municipio_prestacao')) {\n    faltantes.push('codigo_municipio_prestacao');\n  }\n}\n\nreturn [\n  {\n    json: {\n      ...d,\n      faltantes,\n      completo: faltantes.length === 0\n    }\n  }\n];"
+      },
+      "id": "e626a436-b267-44cd-95d0-00f408f94fcc",
+      "name": "Validar Dados",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -2000,
+        912
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.completo}}",
+              "operation": "isTrue"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ece22399-8222-404c-a12f-b726770634f8",
+      "name": "Completo Para Emitir?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1776,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "3ce3a942-8429-4252-bcd1-a9e3056d7bfd",
+              "leftValue": "={{$json.completo}}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "60434dc5-f95a-4bf3-9f0d-4ebd661c16ab",
+      "name": "Dados Completos?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1824,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = items[0].json;\n\nconst servicoResolvido = d.servico || d.servico_padrao || '-';\n\nconst linhas = [\n  'Recebi os dados para emissão da nota:',\n  '',\n  `* Nome do cliente: ${d.nome_tomador}`,\n  `* Documento: ${d.cpf_cnpj}`,\n  `* Valor: ${d.valor}`,\n  `* Descrição: ${d.descricao}`,\n  `* Data da prestação: ${d.data}`,\n  `* Código do serviço: ${d.codigo_servico}`,\n  `* Código do município da prestação: ${d.codigo_municipio_prestacao}`,\n  `* Serviço padrão aplicado: ${servicoResolvido}`,\n];\n\nif (String(d.tomador_email || '').trim()) linhas.push(`* Email do tomador: ${d.tomador_email}`);\nif (String(d.tomador_logradouro || '').trim()) linhas.push(`* Logradouro do tomador: ${d.tomador_logradouro}`);\nif (String(d.tomador_numero || '').trim()) linhas.push(`* Número do tomador: ${d.tomador_numero}`);\nif (String(d.tomador_complemento || '').trim()) linhas.push(`* Complemento do tomador: ${d.tomador_complemento}`);\nif (String(d.tomador_bairro || '').trim()) linhas.push(`* Bairro do tomador: ${d.tomador_bairro}`);\nif (String(d.tomador_codigo_municipio || '').trim()) linhas.push(`* Código do município do tomador: ${d.tomador_codigo_municipio}`);\nif (String(d.tomador_uf || '').trim()) linhas.push(`* UF do tomador: ${d.tomador_uf}`);\nif (String(d.tomador_cep || '').trim()) linhas.push(`* CEP do tomador: ${d.tomador_cep}`);\n\nlinhas.push('', 'Se estiver tudo certo, responda CONFIRMAR.');\n\nreturn [\n  {\n    json: {\n      ...d,\n      mensagem_saida: linhas.join('\\n')\n    }\n  }\n];"
+      },
+      "id": "bb2c4310-ed8e-441a-8831-8a8b6e78ba99",
+      "name": "Gerar Mensagem Confirmacao",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1600,
+        816
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const faltantes = $json.faltantes || [];\n\nconst nomes = {\n  nome_tomador: 'nome do cliente',\n  cpf_cnpj: 'CPF ou CNPJ',\n  valor: 'valor do serviço',\n  servico: 'tipo de serviço',\n  descricao: 'descrição do serviço',\n  data: 'data da prestação',\n  codigo_servico: 'código do serviço',\n  codigo_tributario_municipio: 'código tributário do município',\n  natureza_operacao: 'natureza da operação',\n  regime_tributario: 'regime tributário',\n  codigo_municipio_prestacao: 'código do município da prestação (IBGE, 7 dígitos)',\n  tomador_logradouro: 'logradouro do tomador',\n  tomador_numero: 'número do tomador',\n  tomador_complemento: 'complemento do tomador',\n  tomador_bairro: 'bairro do tomador',\n  tomador_codigo_municipio: 'código do município do tomador',\n  tomador_uf: 'UF do tomador',\n  tomador_cep: 'CEP do tomador',\n  tomador_email: 'email do tomador',\n  c_ind_op: 'cIndOp',\n  ind_zfm_alc: 'indZFMALC'\n};\n\nconst lista = faltantes.map(f => `* ${nomes[f] || f}.`).join('\\n');\nconst saudacao = ($json.nome_contato || 'Cliente').trim();\n\nconst mensagem = `${saudacao}: Ainda faltam os seguintes dados para emitir a nota:\\n\\n${lista}\\n\\nPor favor, envie somente os dados faltantes.`;\n\nreturn [\n  {\n    json: {\n      ...$json,\n      mensagem_saida: mensagem\n    }\n  }\n];"
+      },
+      "id": "b9989c1b-1359-4685-a84c-02a394232af9",
+      "name": "Gerar Mensagem Faltantes",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1600,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automacao.contexto_nf (\n  chat_id,\n  etapa,\n  dados_parciais,\n  ultima_pergunta,\n  status_atendimento,\n  created_at,\n  updated_at\n)\nVALUES (\n  '{{ $json.context_key_sql }}',\n  'aguardando_confirmacao',\n  '{{ JSON.stringify({\n    nome_tomador: $json.nome_tomador || \"\",\n    cpf_cnpj: $json.cpf_cnpj || \"\",\n    valor: $json.valor || \"\",\n    servico: $json.servico || $json.servico_padrao || \"\",\n    descricao: $json.descricao || \"\",\n    data: $json.data || \"\",\n    codigo_servico: $json.codigo_servico || \"\",\n    codigo_tributario_municipio: $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\",\n    natureza_operacao: $json.natureza_operacao || $json.natureza_operacao_padrao || \"\",\n    regime_tributario: $json.regime_tributario || $json.regime_tributario_padrao || \"\",\n    codigo_municipio_prestacao: $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\",\n    tomador_logradouro: $json.tomador_logradouro || \"\",\n    tomador_numero: $json.tomador_numero || \"\",\n    tomador_complemento: $json.tomador_complemento || \"\",\n    tomador_bairro: $json.tomador_bairro || \"\",\n    tomador_codigo_municipio: $json.tomador_codigo_municipio || \"\",\n    tomador_uf: $json.tomador_uf || \"\",\n    tomador_cep: $json.tomador_cep || \"\",\n    tomador_email: $json.tomador_email || \"\",\n    c_ind_op: $json.c_ind_op || \"\",\n    ind_zfm_alc: $json.ind_zfm_alc || \"\",\n    natureza_operacao_padrao: $json.natureza_operacao_padrao || \"\",\n    regime_tributario_padrao: $json.regime_tributario_padrao || \"\",\n    codigo_tributario_municipio_padrao: $json.codigo_tributario_municipio_padrao || \"\",\n    servico_padrao: $json.servico_padrao || \"\"\n  }) }}'::jsonb,\n  'confirmacao',\n  'aguardando_confirmacao',\n  NOW(),\n  NOW()\n)\nON CONFLICT (chat_id)\nDO UPDATE SET\n  etapa = EXCLUDED.etapa,\n  dados_parciais = EXCLUDED.dados_parciais,\n  ultima_pergunta = EXCLUDED.ultima_pergunta,\n  status_atendimento = EXCLUDED.status_atendimento,\n  updated_at = NOW();",
+        "options": {}
+      },
+      "id": "aa635627-e40c-4c52-bcfa-adb641087705",
+      "name": "Salvar Contexto Confirmacao",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1408,
+        816
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automacao.contexto_nf (\n  chat_id,\n  etapa,\n  dados_parciais,\n  ultima_pergunta,\n  status_atendimento,\n  created_at,\n  updated_at\n)\nVALUES (\n  '{{ $json.context_key_sql }}',\n  'aguardando_dados',\n  '{{ JSON.stringify({\n    nome_tomador: $json.nome_tomador || \"\",\n    cpf_cnpj: $json.cpf_cnpj || \"\",\n    valor: $json.valor || \"\",\n    servico: $json.servico || $json.servico_padrao || \"\",\n    descricao: $json.descricao || \"\",\n    data: $json.data || \"\",\n    codigo_servico: $json.codigo_servico || \"\",\n    codigo_tributario_municipio: $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\",\n    natureza_operacao: $json.natureza_operacao || $json.natureza_operacao_padrao || \"\",\n    regime_tributario: $json.regime_tributario || $json.regime_tributario_padrao || \"\",\n    codigo_municipio_prestacao: $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\",\n    tomador_logradouro: $json.tomador_logradouro || \"\",\n    tomador_numero: $json.tomador_numero || \"\",\n    tomador_complemento: $json.tomador_complemento || \"\",\n    tomador_bairro: $json.tomador_bairro || \"\",\n    tomador_codigo_municipio: $json.tomador_codigo_municipio || \"\",\n    tomador_uf: $json.tomador_uf || \"\",\n    tomador_cep: $json.tomador_cep || \"\",\n    tomador_email: $json.tomador_email || \"\",\n    c_ind_op: $json.c_ind_op || \"\",\n    ind_zfm_alc: $json.ind_zfm_alc || \"\",\n    natureza_operacao_padrao: $json.natureza_operacao_padrao || \"\",\n    regime_tributario_padrao: $json.regime_tributario_padrao || \"\",\n    codigo_tributario_municipio_padrao: $json.codigo_tributario_municipio_padrao || \"\",\n    servico_padrao: $json.servico_padrao || \"\"\n  }) }}'::jsonb,\n  'faltantes',\n  'aguardando_dados',\n  NOW(),\n  NOW()\n)\nON CONFLICT (chat_id)\nDO UPDATE SET\n  etapa = EXCLUDED.etapa,\n  dados_parciais = EXCLUDED.dados_parciais,\n  ultima_pergunta = EXCLUDED.ultima_pergunta,\n  status_atendimento = EXCLUDED.status_atendimento,\n  updated_at = NOW();",
+        "options": {}
+      },
+      "id": "dfa2adf1-6529-4831-9b0c-3b8e93366b0e",
+      "name": "Salvar Contexto Faltantes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1408,
+        1008
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:8081/message/sendText/' + encodeURIComponent($json.whatsapp_instance || 'teste') }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "123456"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { number: $json.number || '', text: $json.text || 'Mensagem não definida' } }}",
+        "options": {}
+      },
+      "id": "5d070ea9-bf9b-4080-9164-ad21fd628a5a",
+      "name": "Enviar WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -512,
+        896
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = items[0].json;\nconst nomes = {\n  \"nome_tomador\": \"nome do cliente\",\n  \"cpf_cnpj\": \"CPF ou CNPJ\",\n  \"valor\": \"valor do serviço\",\n  \"descricao\": \"descrição do serviço\",\n  \"data\": \"data da prestação\",\n  \"codigo_servico\": \"código do serviço\",\n  \"codigo_municipio_prestacao\": \"código do município da prestação\"\n};\nconst lista = (d.faltantes || []).map(f => `* ${nomes[f] || f}.`).join('\\n');\nreturn [{ json: { ...d, mensagem_saida: `Ainda não consigo emitir a nota. Faltam os seguintes dados:\\n\\n${lista}\\n\\nPor favor, envie somente os dados faltantes.` } }];"
+      },
+      "id": "2bf5e910-b071-4776-ae19-6fd4d50d5a57",
+      "name": "Mensagem Erro Confirmacao",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1632,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "function unwrapFocusNfPayload(raw) {\n  if (raw == null) return {};\n  if (Array.isArray(raw)) return raw[0] && typeof raw[0] === 'object' ? raw[0] : {};\n  if (typeof raw === 'object') {\n    if (Array.isArray(raw.body)) return raw.body[0] && typeof raw.body[0] === 'object' ? raw.body[0] : {};\n    if (raw.body != null && typeof raw.body === 'object') return raw.body;\n    if (Array.isArray(raw.data)) return raw.data[0] && typeof raw.data[0] === 'object' ? raw.data[0] : {};\n    if (raw.data != null && typeof raw.data === 'object') return raw.data;\n    return raw;\n  }\n  return {};\n}\nconst retorno = unwrapFocusNfPayload($json);\nconst anterior =\n  $items('Aguardar Processamento NF', 0, 0)?.[0]?.json ||\n  $items('AJUSTE SÊNIOR | Inicializar Polling NF', 0, 0)?.[0]?.json ||\n  $items('Preparar Ref NF', 0, 0)?.[0]?.json ||\n  {};\n\nconst erroObj = Array.isArray(retorno.erros) && retorno.erros.length\n  ? retorno.erros[0]\n  : null;\n\nconst statusBruto = String(retorno.status || retorno.situacao || anterior.nf_status || '').trim();\nconst pdfUrl =\n  retorno.url_danfse ||\n  retorno.caminho_danfse ||\n  retorno.pdf ||\n  retorno.danfse ||\n  anterior.nf_pdf ||\n  '';\n\nconst xmlUrl =\n  retorno.caminho_xml_nota_fiscal ||\n  retorno.xml ||\n  retorno.url_xml ||\n  anterior.nf_xml ||\n  '';\n\nconst numeroNf =\n  retorno.numero_nfse ||\n  retorno.numero ||\n  retorno.nfse?.numero ||\n  anterior.nf_numero ||\n  '';\n\nreturn [\n  {\n    json: {\n      ...anterior,\n      ref_nf: retorno.ref || anterior.ref_nf || '',\n      nf_status: statusBruto,\n      nf_numero: numeroNf,\n      nf_codigo_verificacao: retorno.codigo_verificacao || anterior.nf_codigo_verificacao || '',\n      nf_protocolo_autorizacao: retorno.protocolo || retorno.protocolo_autorizacao || anterior.nf_protocolo_autorizacao || '',\n      nf_pdf: pdfUrl,\n      nf_xml: xmlUrl,\n      nf_url_consulta: retorno.url || anterior.nf_url_consulta || '',\n      nf_erro_mensagem: erroObj?.mensagem || retorno.mensagem || '',\n      nf_erro_codigo: erroObj?.codigo || retorno.codigo || '',\n      retorno_nf: retorno\n    }\n  }\n];"
+      },
+      "id": "4f411ee9-0bb2-4fd0-b36e-07deba725175",
+      "name": "Tratar Retorno NF",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -656,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "DELETE FROM automacao.contexto_nf WHERE chat_id = '{{ $node[\"Preparar Envio NF Cliente\"].json.context_key_sql || $json.context_key_sql }}';",
+        "options": {}
+      },
+      "id": "c42a8ee7-83a1-4f0a-a9d1-d3507a17bf23",
+      "name": "Limpar Contexto",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        112,
+        -64
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = items[0].json || {};\n\nconst nomeCliente = d.nome_contato || d.nome_tomador || 'Cliente';\n\nfunction formatarDataBR(valor) {\n  if (!valor) return '';\n\n  const texto = String(valor).trim();\n\n  // já está em dd/mm/aaaa\n  if (/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(texto)) {\n    return texto;\n  }\n\n  // yyyy-mm-dd\n  const matchIso = texto.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);\n  if (matchIso) {\n    const [, ano, mes, dia] = matchIso;\n    return `${dia}/${mes}/${ano}`;\n  }\n\n  const data = new Date(texto);\n  if (!isNaN(data.getTime())) {\n    const dia = String(data.getDate()).padStart(2, '0');\n    const mes = String(data.getMonth() + 1).padStart(2, '0');\n    const ano = data.getFullYear();\n    return `${dia}/${mes}/${ano}`;\n  }\n\n  return texto;\n}\n\nfunction formatarMoedaBR(valor) {\n  if (valor === undefined || valor === null || String(valor).trim() === '') {\n    return '';\n  }\n\n  let numero;\n\n  if (typeof valor === 'number') {\n    numero = valor;\n  } else {\n    const texto = String(valor).trim();\n\n    // remove R$, espaços e normaliza\n    const normalizado = texto\n      .replace(/[R$\\s]/g, '')\n      .replace(/\\./g, '')\n      .replace(',', '.');\n\n    numero = Number(normalizado);\n  }\n\n  if (!Number.isFinite(numero)) {\n    return String(valor);\n  }\n\n  return numero.toLocaleString('pt-BR', {\n    style: 'currency',\n    currency: 'BRL'\n  });\n}\n\nconst dataEmissaoBr = formatarDataBR(\n  d.data_emissao ||\n  d.data_competencia ||\n  d.nf_data_emissao ||\n  ''\n);\n\nconst valorNFBr = formatarMoedaBR(\n  d.valor ||\n  d.valor_servico ||\n  d.valor_servicos ||\n  d.nf_valor ||\n  ''\n);\n\nlet msg = `Oi ${nomeCliente}, sua nota fiscal foi emitida com sucesso. Seguem abaixo os dados:`;\n\nif (d.nf_numero) {\n  msg += `\\n\\n\\n*Número da Nota Fiscal:* ${d.nf_numero}`;\n}\n\nif (dataEmissaoBr) {\n  msg += `\\n\\n\\n*Data de emissão:* ${dataEmissaoBr}`;\n}\n\nif (valorNFBr) {\n  msg += `\\n\\n\\n*Valor da Nota Fiscal:* ${valorNFBr}`;\n}\n\nif (d.nf_codigo_verificacao) {\n  msg += `\\n\\n\\n*Código de verificação:* ${d.nf_codigo_verificacao}`;\n}\n\nif (d.nf_pdf) {\n  const numeroTexto = d.nf_numero ? ` nº ${d.nf_numero}` : '';\n  msg += `\\n\\n\\nLink para baixar o PDF da nota fiscal${numeroTexto}: ${d.nf_pdf}`;\n}\n\nif (d.nf_xml) {\n  const numeroTexto = d.nf_numero ? ` nº ${d.nf_numero}` : '';\n  msg += `\\n\\n\\nLink para baixar o XML da nota fiscal${numeroTexto}: ${d.nf_xml}`;\n}\n\nif (d.nf_url_consulta) {\n  msg += `\\n\\n\\n*Link para consultar a NFSe no site da nfse.gov.br:* ${d.nf_url_consulta}`;\n}\n\nreturn [\n  {\n    json: {\n      ...d,\n      chat_id: d.chat_id || '',\n      mensagem_saida: msg,\n      fluxo_emissao_nf_sucesso: true\n    }\n  }\n];"
+      },
+      "id": "2b5845f9-4937-4981-9ba4-9f75184cea0a",
+      "name": "Gerar Mensagem NF Emitida",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        112,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:8081/message/sendText/' + encodeURIComponent($json.whatsapp_instance || 'teste') }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "123456"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { number: $json.number || '', text: $json.text || 'Mensagem não definida' } }}",
+        "options": {}
+      },
+      "id": "158a0de5-0333-48e6-8538-b98c42e0aaf7",
+      "name": "Enviar NF Cliente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1568,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "limpar-apos-sucesso-nf",
+              "leftValue": "={{ $node[\"Gerar Mensagem NF Emitida\"] && $node[\"Gerar Mensagem NF Emitida\"].json && $node[\"Gerar Mensagem NF Emitida\"].json.fluxo_emissao_nf_sucesso === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f1e2d3c4-b5a6-7890-1234-567890abcdef",
+      "name": "Limpar contexto após sucesso NF?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1720,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const entradaNode = $items('Normalizar Entrada', 0, 0);\nconst entrada = entradaNode?.length ? entradaNode[0].json : {};\n\nconst tenantNode = $items('Aplicar Tenant + Contexto', 0, 0);\nconst tenant = tenantNode?.length ? tenantNode[0].json : {};\n\nconst ctx = $json || {};\n\nconst textoUsuario = entrada.texto_usuario || ctx.texto_usuario || '';\nconst dadosParciais = ctx.dados_parciais || {};\nconst etapa = ctx.etapa || 'novo';\nconst ultimaPergunta = ctx.ultima_pergunta || '';\n\nconst prompt = `Você é um extrator de dados para emissão de NFS-e em um fluxo SaaS.\n\nREGRAS OBRIGATÓRIAS:\n1. Considere intent=\"confirmar\" APENAS se a mensagem atual do cliente for somente uma confirmação curta, como:\n\"confirmar\", \"ok\", \"sim\", \"pode emitir\", \"pode gerar\", \"autorizar\", \"segue\", \"pode prosseguir\", \"confirmo\".\n\n2. Se a mensagem atual contiver qualquer dado fiscal, mesmo incompleto, retorne intent=\"informar_dados\".\n\n3. Não copie automaticamente dados do contexto salvo para a saída.\n4. Só preencha campos que estiverem claramente presentes na mensagem atual.\n5. O contexto salvo serve apenas como referência do histórico, nunca para completar os campos da saída.\n6. Se a mensagem atual for saudação simples (\"oi\", \"olá\", \"bom dia\", \"boa tarde\", \"boa noite\"), sem dados fiscais, retorne intent=\"informar_dados\" e todos os demais campos vazios.\n7. NÃO invente valores.\n8. Se a mensagem vier em formato rotulado, como \"Cliente: X\" ou \"Documento: Y\", preserve exatamente os valores informados nesses rótulos.\n9. Para este fluxo SaaS, natureza da operação, regime tributário, código tributário municipal e tipo de serviço podem ficar vazios, pois o sistema pode aplicar o padrão do tenant.\n10. Os campos mínimos que interessam para seguir no atendimento são:\n- nome_tomador\n- cpf_cnpj\n- valor\n- descricao\n- data\n- codigo_servico\n- codigo_municipio_prestacao\n\nMensagem atual do cliente:\n${textoUsuario}\n\nContexto salvo anteriormente:\n${JSON.stringify(dadosParciais)}\n\nEtapa atual:\n${etapa}\n\nÚltima pergunta:\n${ultimaPergunta}\n\nRetorne APENAS JSON válido neste formato:\n{\n  \"intent\": \"informar_dados ou confirmar\",\n  \"nome_tomador\": \"\",\n  \"cpf_cnpj\": \"\",\n  \"valor\": \"\",\n  \"servico\": \"\",\n  \"descricao\": \"\",\n  \"data\": \"\",\n  \"codigo_servico\": \"\",\n  \"codigo_tributario_municipio\": \"\",\n  \"natureza_operacao\": \"\",\n  \"regime_tributario\": \"\",\n  \"codigo_municipio_prestacao\": \"\",\n  \"tomador_logradouro\": \"\",\n  \"tomador_numero\": \"\",\n  \"tomador_complemento\": \"\",\n  \"tomador_bairro\": \"\",\n  \"tomador_codigo_municipio\": \"\",\n  \"tomador_uf\": \"\",\n  \"tomador_cep\": \"\",\n  \"tomador_email\": \"\",\n  \"c_ind_op\": \"\",\n  \"ind_zfm_alc\": \"\"\n}`;\n\nreturn [\n  {\n    json: {\n      ...ctx,\n      entrada_original: entrada,\n      prompt_ia: prompt,\n\n      // reidrata apenas campos necessários do tenant\n      openai_api_key: tenant.openai_api_key || ctx.openai_api_key || '',\n      tenant_id: ctx.tenant_id || tenant.tenant_id || '',\n      tenant_slug: ctx.tenant_slug || tenant.tenant_slug || '',\n      tenant_nome: ctx.tenant_nome || tenant.tenant_nome || '',\n      whatsapp_instance: ctx.whatsapp_instance || tenant.whatsapp_instance || '',\n      focus_base_url: ctx.focus_base_url || tenant.focus_base_url || '',\n      focus_token: ctx.focus_token || tenant.focus_token || '',\n      cnpj_prestador: ctx.cnpj_prestador || tenant.cnpj_prestador || '',\n      codigo_municipio_emissora: ctx.codigo_municipio_emissora || tenant.codigo_municipio_emissora || '',\n      codigo_municipio_prestacao_padrao: ctx.codigo_municipio_prestacao_padrao || tenant.codigo_municipio_prestacao_padrao || '',\n      codigo_opcao_simples_nacional: ctx.codigo_opcao_simples_nacional || tenant.codigo_opcao_simples_nacional || '',\n      regime_especial_tributacao: ctx.regime_especial_tributacao || tenant.regime_especial_tributacao || '',\n      codigo_tributacao_nacional_iss_padrao: ctx.codigo_tributacao_nacional_iss_padrao || tenant.codigo_tributacao_nacional_iss_padrao || '',\n      natureza_operacao_padrao: ctx.natureza_operacao_padrao || tenant.natureza_operacao_padrao || '',\n      regime_tributario_padrao: ctx.regime_tributario_padrao || tenant.regime_tributario_padrao || '',\n      codigo_tributario_municipio_padrao: ctx.codigo_tributario_municipio_padrao || tenant.codigo_tributario_municipio_padrao || '',\n      servico_padrao: ctx.servico_padrao || tenant.servico_padrao || '',\n      tipo_emissao_nfse: ctx.tipo_emissao_nfse || tenant.tipo_emissao_nfse || '',\n      ambiente_nfse: ctx.ambiente_nfse || tenant.ambiente_nfse || ''\n    }\n  }\n];"
+      },
+      "id": "6adaf254-feaa-4734-abe2-887c5bd755c6",
+      "name": "Preparar Prompt IA",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -2688,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst extraido = atual.extraido || {};\n\nconst entradaNode = $items(\"Normalizar Entrada\", 0, 0);\nconst entrada = entradaNode?.length ? entradaNode[0].json : {};\n\nconst texto = String(entrada.texto_usuario || atual.texto_usuario || '').trim();\n\nconst contextoNode = $items('Buscar Contexto', 0, 0);\nconst contexto = contextoNode?.length ? contextoNode[0].json : {};\n\nconst etapa = contexto.etapa || 'novo';\nconst dadosParciais = contexto.dados_parciais || {};\nconst ultimaPergunta = contexto.ultima_pergunta || '';\n\nfunction extrairPorRotulo(texto) {\n  const normalized = String(texto || '').replace(/\\r/g, '');\n  const linhas = normalized.split('\\n');\n  const resultado = {};\n\n  const mapa = [\n    { campo: 'nome_tomador', labels: ['cliente', 'nome do cliente'] },\n    { campo: 'cpf_cnpj', labels: ['documento', 'cpf/cnpj', 'cpf cnpj', 'cpf', 'cnpj'] },\n    { campo: 'valor', labels: ['valor', 'valor do serviço', 'valor do servico'] },\n    { campo: 'servico', labels: ['tipo de serviço', 'tipo de servico', 'serviço', 'servico'] },\n    { campo: 'descricao', labels: ['descrição do serviço', 'descricao do serviço', 'descrição', 'descricao'] },\n    { campo: 'data', labels: ['data da prestação', 'data da prestacao', 'data'] },\n    { campo: 'codigo_servico', labels: ['código do serviço', 'codigo do serviço', 'código do servico', 'codigo do servico'] },\n    { campo: 'codigo_tributario_municipio', labels: ['código tributário do município', 'codigo tributario do municipio'] },\n    { campo: 'natureza_operacao', labels: ['natureza da operação', 'natureza da operacao'] },\n    { campo: 'regime_tributario', labels: ['regime tributário', 'regime tributario'] },\n    { campo: 'codigo_municipio_prestacao', labels: ['código do município da prestação', 'codigo do municipio da prestacao'] },\n    { campo: 'tomador_logradouro', labels: ['logradouro do tomador'] },\n    { campo: 'tomador_numero', labels: ['número do tomador', 'numero do tomador'] },\n    { campo: 'tomador_complemento', labels: ['complemento do tomador'] },\n    { campo: 'tomador_bairro', labels: ['bairro do tomador'] },\n    { campo: 'tomador_codigo_municipio', labels: ['código do município do tomador', 'codigo do municipio do tomador'] },\n    { campo: 'tomador_uf', labels: ['uf do tomador'] },\n    { campo: 'tomador_cep', labels: ['cep do tomador'] },\n    { campo: 'tomador_email', labels: ['email do tomador', 'e-mail do tomador'] },\n    { campo: 'c_ind_op', labels: ['cindop'] },\n    { campo: 'ind_zfm_alc', labels: ['indzfmalc'] },\n  ];\n\n  function normalizeLabel(s) {\n    return String(s || '')\n      .normalize('NFD')\n      .replace(/[\\u0300-\\u036f]/g, '')\n      .toLowerCase()\n      .trim();\n  }\n\n  for (const linha of linhas) {\n    const match = linha.match(/^\\s*([^:]+?)\\s*:\\s*(.+?)\\s*$/);\n    if (!match) continue;\n\n    const label = normalizeLabel(match[1]);\n    const valor = String(match[2] || '').trim();\n    if (!valor) continue;\n\n    const item = mapa.find(m => m.labels.some(l => normalizeLabel(l) === label));\n    if (item) {\n      resultado[item.campo] = valor;\n    }\n  }\n\n  return resultado;\n}\n\nfunction nomeValido(nome) {\n  const n = String(nome || '').trim();\n  if (!n) return false;\n  if (n.length < 3) return false;\n  if (/^(teste|xxx|nome|nome do cliente|cliente)$/i.test(n)) return false;\n  return true;\n}\n\nconst extraidoRotulado = extrairPorRotulo(texto);\n\n// IMPORTANTE: considera só campos de dados, não o \"intent\"\nconst camposExtraidos = {\n  nome_tomador: extraido.nome_tomador || extraidoRotulado.nome_tomador || '',\n  cpf_cnpj: extraido.cpf_cnpj || extraidoRotulado.cpf_cnpj || '',\n  valor: extraido.valor || extraidoRotulado.valor || '',\n  servico: extraido.servico || extraidoRotulado.servico || '',\n  descricao: extraido.descricao || extraidoRotulado.descricao || '',\n  data: extraido.data || extraidoRotulado.data || '',\n  codigo_servico: extraido.codigo_servico || extraidoRotulado.codigo_servico || '',\n  codigo_tributario_municipio: extraido.codigo_tributario_municipio || extraidoRotulado.codigo_tributario_municipio || '',\n  natureza_operacao: extraido.natureza_operacao || extraidoRotulado.natureza_operacao || '',\n  regime_tributario: extraido.regime_tributario || extraidoRotulado.regime_tributario || '',\n  codigo_municipio_prestacao: extraido.codigo_municipio_prestacao || extraidoRotulado.codigo_municipio_prestacao || '',\n  tomador_logradouro: extraido.tomador_logradouro || extraidoRotulado.tomador_logradouro || '',\n  tomador_numero: extraido.tomador_numero || extraidoRotulado.tomador_numero || '',\n  tomador_complemento: extraido.tomador_complemento || extraidoRotulado.tomador_complemento || '',\n  tomador_bairro: extraido.tomador_bairro || extraidoRotulado.tomador_bairro || '',\n  tomador_codigo_municipio: extraido.tomador_codigo_municipio || extraidoRotulado.tomador_codigo_municipio || '',\n  tomador_uf: extraido.tomador_uf || extraidoRotulado.tomador_uf || '',\n  tomador_cep: extraido.tomador_cep || extraidoRotulado.tomador_cep || '',\n  tomador_email: extraido.tomador_email || extraidoRotulado.tomador_email || '',\n  c_ind_op: extraido.c_ind_op || extraidoRotulado.c_ind_op || '',\n  ind_zfm_alc: extraido.ind_zfm_alc || extraidoRotulado.ind_zfm_alc || ''\n};\n\nconst temDadosExtraidos = Object.values(camposExtraidos).some(\n  v => String(v || '').trim() !== ''\n);\n\nconst confirmacaoCurta = /^(confirmar|confirmo|ok|sim|pode emitir|pode gerar|autorizar|segue|pode prosseguir)$/i.test(texto);\nconst saudacaoSimples = /^(oi+|ol[aá]|bom dia|boa tarde|boa noite|teste)$/i.test(texto);\nconst temMarcadoresNovaSolicitacao = /cliente:|documento:|cpf|cnpj|valor:|serviço:|servico:|descrição:|descricao:|data:|c[oó]digo do servi[cç]o:|natureza da opera[cç][aã]o:/i.test(texto);\n\n// mesma régua do Validar Dados\nconst obrigatorios = [\n  'nome_tomador',\n  'cpf_cnpj',\n  'valor',\n  'descricao',\n  'data',\n  'codigo_servico',\n  'codigo_municipio_prestacao'\n];\n\nconst faltantesContexto = obrigatorios.filter((c) => {\n  const valor = String(dadosParciais[c] || '').trim();\n\n  if (!valor) return true;\n\n  if (c === 'nome_tomador' && !nomeValido(valor)) return true;\n\n  if (\n    c === 'codigo_municipio_prestacao' &&\n    !/^\\d{7}$/.test(valor.replace(/\\D/g, ''))\n  ) {\n    return true;\n  }\n\n  return false;\n});\n\nconst respostaSimplesSemRotulo =\n  texto.length > 0 &&\n  !temMarcadoresNovaSolicitacao &&\n  Object.keys(extraidoRotulado).length === 0;\n\nlet acao_contexto = 'ignorar_contexto';\nlet motivo_contexto = 'sem_dados_novos';\n\nif (etapa === 'aguardando_confirmacao' && confirmacaoCurta) {\n  acao_contexto = 'reutilizar';\n  motivo_contexto = 'confirmacao_curta';\n} else if (etapa === 'aguardando_dados' && temDadosExtraidos) {\n  acao_contexto = 'manter_parcial';\n  motivo_contexto = 'continuidade_de_preenchimento';\n} else if (etapa === 'aguardando_dados' && faltantesContexto.length === 1 && respostaSimplesSemRotulo && !saudacaoSimples) {\n  acao_contexto = 'manter_parcial';\n  motivo_contexto = 'preenchimento_unico_campo_faltante';\n} else if (etapa === 'aguardando_confirmacao' && temMarcadoresNovaSolicitacao && temDadosExtraidos) {\n  acao_contexto = 'resetar';\n  motivo_contexto = 'nova_solicitacao_detectada';\n} else if (etapa === 'novo' && temDadosExtraidos) {\n  acao_contexto = 'ignorar_contexto';\n  motivo_contexto = 'novo_atendimento_com_dados';\n} else if (saudacaoSimples) {\n  acao_contexto = 'ignorar_contexto';\n  motivo_contexto = 'saudacao_sem_dados';\n}\n\nreturn [\n  {\n    json: {\n      ...atual,\n      texto_usuario: texto,\n      extraido_rotulado: extraidoRotulado,\n      faltantes_contexto: faltantesContexto,\n      acao_contexto,\n      motivo_contexto\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2624,
+        720
+      ],
+      "id": "6c757077-5cd5-4405-b47a-f787aa3cfe8f",
+      "name": "Decidir Reuso de Contexto"
+    },
+    {
+      "parameters": {
+        "jsCode": "const origem = $items(\"Gerar Mensagem Confirmacao\", 0, 0)[0].json;\nconst atual = $json || {};\n\nconst chatId =\n  atual.chat_id ||\n  origem.chat_id ||\n  atual.chatId ||\n  origem.chatId ||\n  \"\";\n\nconst number = String(chatId)\n  .replace(\"@s.whatsapp.net\", \"\")\n  .replace(\"@c.us\", \"\")\n  .replace(/\\D/g, \"\");\n\nif (!number) {\n  return [{\n    json: {\n      erro_envio: true,\n      motivo: \"number_vazio\",\n      chatId,\n      number,\n      text: origem.mensagem_saida || atual.mensagem_saida || \"\"\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    erro_envio: false,\n    chatId,\n    number,\n    text: origem.mensagem_saida || atual.mensagem_saida || \"Mensagem não definida\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1184,
+        816
+      ],
+      "id": "b32565cb-6148-40fb-875d-52c789db1573",
+      "name": "Preparar Envio WhatsApp Confirmacao"
+    },
+    {
+      "parameters": {
+        "jsCode": "const origem = $items(\"Gerar Mensagem Faltantes\", 0, 0)[0].json;\nconst atual = $json || {};\n\nconst chatId =\n  atual.chat_id ||\n  origem.chat_id ||\n  atual.chatId ||\n  origem.chatId ||\n  \"\";\n\nconst number = String(chatId)\n  .replace(\"@s.whatsapp.net\", \"\")\n  .replace(\"@c.us\", \"\")\n  .replace(/\\D/g, \"\");\n\nif (!number) {\n  return [{\n    json: {\n      erro_envio: true,\n      motivo: \"number_vazio\",\n      chatId,\n      number,\n      text: origem.mensagem_saida || atual.mensagem_saida || \"\"\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    erro_envio: false,\n    chatId,\n    number,\n    text: origem.mensagem_saida || atual.mensagem_saida || \"Mensagem não definida\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1184,
+        1008
+      ],
+      "id": "ae1a6c21-f4f8-4c75-a81c-3a8ddbd8a4f6",
+      "name": "Preparar Envio WhatsApp Faltantes"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $json || {};\nconst body = req.body || {};\nconst data = body.data || {};\nconst key = data.key || {};\nconst msg = data.message || {};\n\nconst event = String(body.event || '').trim();\n\n// suporta tanto upsert quanto updates\nconst fromMe =\n  key.fromMe === true ||\n  data.fromMe === true;\n\nconst remoteJid = String(\n  key.remoteJid ||\n  key.remoteJidAlt ||\n  data.remoteJid ||\n  ''\n).trim();\n\nconst participant = String(\n  key.participant ||\n  data.participant ||\n  ''\n).trim();\n\nconst texto =\n  msg.conversation ||\n  msg.extendedTextMessage?.text ||\n  msg.imageMessage?.caption ||\n  msg.videoMessage?.caption ||\n  msg.documentMessage?.caption ||\n  '';\n\nconst textoLimpo = String(texto || '').trim();\nconst status = String(data.status || '').trim();\n\nconst isMessageUpsert = event === 'messages.upsert';\nconst hasText = textoLimpo.length > 0;\nconst isAckOnly = !hasText && !!status;\nconst isGroup = remoteJid.endsWith('@g.us');\n\n// bloqueia tudo que não for mensagem real do cliente\nconst evento_valido = Boolean(\n  isMessageUpsert &&\n  !fromMe &&\n  !isGroup &&\n  hasText &&\n  !isAckOnly\n);\n\nreturn [{\n  json: {\n    ...req,\n    webhook_meta: {\n      event,\n      fromMe,\n      status,\n      remoteJid,\n      participant,\n      hasText,\n      isMessageUpsert,\n      isAckOnly,\n      isGroup,\n    },\n    evento_valido,\n  }\n}];"
+      },
+      "id": "c523bf8b-0eea-4b21-a793-90b07a569900",
+      "name": "Filtrar Evento Webhook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4448,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "5a13a283-2f46-4388-8027-e4f0126e72f7",
+              "leftValue": "={{ $json.evento_valido === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5ee0da0d-a6b7-4df7-bbc3-7c80a7300a34",
+      "name": "Evento Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -4240,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ignored",
+              "name": "ignored",
+              "value": "true",
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "name": "reason",
+              "value": "={{ JSON.stringify($json.webhook_meta || {}) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6773253f-e66c-443b-9e28-4c9dd027fd2f",
+      "name": "Ignorar Evento Webhook",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -3024,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($json.focus_base_url || 'https://api.focusnfe.com.br/v2/nfsen').trim().replace(/\\/$/, '') }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ String($json.focus_token || '').trim() }}"
+            },
+            {
+              "name": "ref",
+              "value": "={{ String($json.ref_nf || '').trim() }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload_focus }}",
+        "options": {
+          "response": {
+            "response": {}
+          },
+          "timeout": 120000
+        }
+      },
+      "id": "72386f74-4e22-4b68-89f1-0ffad911a9e9",
+      "name": "Emitir NF Focus",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -1312,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json || {};\nconst baseChat = String(d.chat_id_original || d.chat_id || 'SEMCHAT');\nconst refLimpa = 'NF' + baseChat.replace(/[^a-zA-Z0-9]/g, '') + Date.now();\n\nreturn [{\n  json: {\n    ...d,\n    ref_nf: d.ref_nf || refLimpa\n  }\n}];\n"
+      },
+      "id": "c681ea9e-4192-4453-8d2a-0115987029dd",
+      "name": "Preparar Ref NF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1632,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ ($json.focus_base_url || 'https://api.focusnfe.com.br/v2/nfsen') + '/' + encodeURIComponent($node[\"Preparar Ref NF\"].json.ref_nf || $json.ref_nf || '') }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "token",
+              "value": "={{ String($json.focus_token || '').trim() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a66697c6-137c-43f1-a8b6-96e397b5ee16",
+      "name": "Consultar Status NF Focus",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -816,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "status-autorizado",
+              "leftValue": "={{ (() => { const s = String($json.nf_status || $json.status || '').toLowerCase().trim(); const r = $json.retorno_nf || {}; const palavras = ['autorizado','autorizada','emitido','emitida','processado','processada']; const statusOk = palavras.some((w) => s.includes(w)); const art = !!(($json.nf_numero || $json.nf_pdf || $json.nf_xml || $json.nf_url_consulta || r.numero_nfse || r.numero || r.url_danfse || r.caminho_danfse || r.caminho_xml_nota_fiscal || r.url)); return statusOk || art; })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9fc9d215-6fa6-42c3-9279-7a393f421e1a",
+      "name": "NF Autorizada?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -144,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = items[0].json || {};\n\nconst msg = `Recebi sua solicitação e a nota fiscal está em processamento.${d.ref_nf ? `\\n\\nReferência: ${d.ref_nf}` : ''}\\n\\nAssim que a autorização for concluída, envio o retorno final.`;\n\nreturn [{\n  json: {\n    ...d,\n    chat_id: d.chat_id || '',\n    mensagem_saida: msg\n  }\n}];\n"
+      },
+      "id": "42cfade7-c929-4b5f-8810-a042f101405f",
+      "name": "Gerar Mensagem NF Em Processamento",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        960,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automacao.contexto_nf (\n  chat_id,\n  etapa,\n  dados_parciais,\n  ultima_pergunta,\n  status_atendimento,\n  created_at,\n  updated_at\n)\nVALUES (\n  '{{ $json.context_key_sql }}',\n  'processando_emissao',\n  '{{ JSON.stringify({\n    nome_tomador: $json.nome_tomador || \"\",\n    cpf_cnpj: $json.cpf_cnpj || \"\",\n    valor: $json.valor || \"\",\n    servico: $json.servico || $json.servico_padrao || \"\",\n    descricao: $json.descricao || \"\",\n    data: $json.data || \"\",\n    codigo_servico: $json.codigo_servico || \"\",\n    codigo_tributario_municipio: $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\",\n    natureza_operacao: $json.natureza_operacao || $json.natureza_operacao_padrao || \"\",\n    regime_tributario: $json.regime_tributario || $json.regime_tributario_padrao || \"\",\n    codigo_municipio_prestacao: $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\",\n    tomador_logradouro: $json.tomador_logradouro || \"\",\n    tomador_numero: $json.tomador_numero || \"\",\n    tomador_complemento: $json.tomador_complemento || \"\",\n    tomador_bairro: $json.tomador_bairro || \"\",\n    tomador_codigo_municipio: $json.tomador_codigo_municipio || \"\",\n    tomador_uf: $json.tomador_uf || \"\",\n    tomador_cep: $json.tomador_cep || \"\",\n    tomador_email: $json.tomador_email || \"\",\n    c_ind_op: $json.c_ind_op || \"\",\n    ind_zfm_alc: $json.ind_zfm_alc || \"\",\n    natureza_operacao_padrao: $json.natureza_operacao_padrao || \"\",\n    regime_tributario_padrao: $json.regime_tributario_padrao || \"\",\n    codigo_tributario_municipio_padrao: $json.codigo_tributario_municipio_padrao || \"\",\n    servico_padrao: $json.servico_padrao || \"\",\n    ref_nf: $json.ref_nf || \"\",\n    mensagem_processamento_enviada: true\n  }) }}'::jsonb,\n  'aguardando_autorizacao',\n  'processando_emissao',\n  NOW(),\n  NOW()\n)\nON CONFLICT (chat_id)\nDO UPDATE SET\n  etapa = EXCLUDED.etapa,\n  dados_parciais = EXCLUDED.dados_parciais,\n  ultima_pergunta = EXCLUDED.ultima_pergunta,\n  status_atendimento = EXCLUDED.status_atendimento,\n  updated_at = NOW();",
+        "options": {}
+      },
+      "id": "928e0b47-c1d9-4fb3-9687-1b9c65b5cad9",
+      "name": "Salvar Contexto Processando NF",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        592,
+        672
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "contexto-processando",
+              "leftValue": "={{ ['processando_emissao', 'aguardando_autorizacao'].includes(String($json.etapa || '').trim()) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "51d1df1e-926c-4a43-92a6-dbec22215071",
+      "name": "Contexto Em Processamento?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2992,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ignored",
+              "name": "ignored",
+              "value": "true",
+              "type": "string"
+            },
+            {
+              "id": "reason",
+              "name": "reason",
+              "value": "contexto_em_processamento",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0f3c321a-1698-49b0-8cce-b5c7fdec9397",
+      "name": "Ignorar Contexto Em Processamento",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -2720,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const entrada = $items('Normalizar Entrada', 0, 0)[0]?.json || {};\nconst texto = String((entrada.texto_usuario || $json.texto_usuario || '')).trim();\nconst etapa = String($json.etapa || '').trim();\nconst fromMe = entrada.mensagem_do_bot === true;\n\nconst padroesBot = [\n  'Ainda faltam os seguintes dados para emitir a nota:',\n  'Por favor, envie somente os dados faltantes.',\n  'Se estiver tudo certo, responda CONFIRMAR.',\n  'Recebi sua solicitação e a nota fiscal está em processamento.',\n  'Assim que a autorização for concluída, envio o retorno final.',\n  'Sua nota fiscal foi emitida com sucesso'\n];\n\nconst contextoSensivel = ['aguardando_dados', 'aguardando_confirmacao', 'processando_emissao', 'aguardando_autorizacao'].includes(etapa);\nconst ecoPorPadrao = contextoSensivel && padroesBot.some(p => texto.includes(p));\nconst ecoBot = fromMe || ecoPorPadrao;\n\nreturn [{\n  json: {\n    ...$json,\n    eco_bot: ecoBot,\n    texto_usuario: texto\n  }\n}];"
+      },
+      "id": "fe8452ab-b4e9-4cf2-a6c7-7863b2980d81",
+      "name": "Ignorar Eco do Bot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3568,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "eco-bot",
+              "leftValue": "={{ $json.eco_bot === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a362f2f-18c6-4c09-ba83-c73c027ee030",
+      "name": "Eco do Bot?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -3376,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\n\nconst normalizar = $items('Normalizar Entrada', 0, 0)?.[0]?.json || {};\nconst validar = $items('Validar Antes Emitir', 0, 0)?.[0]?.json || {};\nconst merge = $items('Merge Dados', 0, 0)?.[0]?.json || {};\n\nconst chatId =\n  atual.chat_id_original ||\n  atual.chat_id ||\n  atual.chatId ||\n  validar.chat_id ||\n  merge.chat_id ||\n  normalizar.chat_id ||\n  '';\n\nconst number = String(chatId)\n  .replace('@s.whatsapp.net', '')\n  .replace('@c.us', '')\n  .replace(/\\D/g, '');\n\nreturn [{\n  json: {\n    ...atual,\n    chat_id: chatId,\n    number,\n    text: atual.mensagem_saida || atual.text || 'Mensagem não definida'\n  }\n}];"
+      },
+      "id": "04a3c28c-636d-445a-8d18-1cbabe616fe9",
+      "name": "Preparar Envio NF Cliente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1408,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automacao.notas_fiscais (\n  chat_id,\n  tipo_documento,\n  ambiente,\n  data_emissao,\n  data_competencia,\n  natureza_operacao,\n  referencia_externa,\n  observacoes,\n  cpf_cnpj_tomador,\n  nome_tomador,\n  email_tomador,\n  cep_tomador,\n  logradouro_tomador,\n  numero_tomador,\n  complemento_tomador,\n  bairro_tomador,\n  municipio_tomador_ibge,\n  uf_tomador,\n  descricao_servico,\n  codigo_servico_municipal,\n  item_lista_servico_lc116,\n  municipio_prestacao_ibge,\n  valor_servicos,\n  c_ind_op,\n  ind_zfm_alc,\n  status_emissao,\n  payload_envio,\n  created_at,\n  updated_at\n)\nSELECT\n  '{{ $json.chat_id_sql }}',\n  'NFS-e',\n  '{{ $json.ambiente_nfse || \"producao\" }}',\n  CASE\n    WHEN '{{ $json.data || \"\" }}' <> '' THEN TO_DATE('{{ $json.data }}', 'DD/MM/YYYY')\n    ELSE CURRENT_DATE\n  END,\n  CASE\n    WHEN '{{ $json.data || \"\" }}' <> '' THEN TO_DATE('{{ $json.data }}', 'DD/MM/YYYY')\n    ELSE CURRENT_DATE\n  END,\n  '{{ $json.natureza_operacao || $json.natureza_operacao_padrao || \"\" }}',\n  '{{ $json.ref_nf || \"\" }}',\n  'Solicitação gerada pelo fluxo n8n',\n  '{{ $json.cpf_cnpj || \"\" }}',\n  '{{ $json.nome_tomador || \"\" }}',\n  '{{ $json.tomador_email || \"\" }}',\n  '{{ ($json.tomador_cep || \"\").replace(/\\D/g, \"\") }}',\n  '{{ $json.tomador_logradouro || \"\" }}',\n  '{{ $json.tomador_numero || \"\" }}',\n  '{{ $json.tomador_complemento || \"\" }}',\n  '{{ $json.tomador_bairro || \"\" }}',\n  '{{ $json.tomador_codigo_municipio || \"\" }}',\n  '{{ $json.tomador_uf || \"\" }}',\n  '{{ $json.descricao || \"\" }}',\n  '{{ $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\" }}',\n  '{{ $json.codigo_servico || \"\" }}',\n  '{{ $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\" }}',\n  {{ Number(String($json.valor || \"0\").replace(/\\./g, \"\").replace(\",\", \".\")) || 0 }},\n  '{{ $json.c_ind_op || \"\" }}',\n  {{ String($json.ind_zfm_alc || \"\").trim().toLowerCase() === \"1\" || String($json.ind_zfm_alc || \"\").trim().toLowerCase() === \"true\" ? \"true\" : \"false\" }},\n  'pendente',\n  '{{ JSON.stringify({\n    ref_nf: $json.ref_nf || \"\",\n    nome_tomador: $json.nome_tomador || \"\",\n    cpf_cnpj: $json.cpf_cnpj || \"\",\n    valor: $json.valor || \"\",\n    servico: $json.servico || $json.servico_padrao || \"\",\n    descricao: $json.descricao || \"\",\n    data: $json.data || \"\",\n    codigo_servico: $json.codigo_servico || \"\",\n    codigo_tributario_municipio: $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\",\n    natureza_operacao: $json.natureza_operacao || $json.natureza_operacao_padrao || \"\",\n    regime_tributario: $json.regime_tributario || $json.regime_tributario_padrao || \"\",\n    codigo_municipio_prestacao: $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\",\n    tomador_logradouro: $json.tomador_logradouro || \"\",\n    tomador_numero: $json.tomador_numero || \"\",\n    tomador_complemento: $json.tomador_complemento || \"\",\n    tomador_bairro: $json.tomador_bairro || \"\",\n    tomador_codigo_municipio: $json.tomador_codigo_municipio || \"\",\n    tomador_uf: $json.tomador_uf || \"\",\n    tomador_cep: $json.tomador_cep || \"\",\n    tomador_email: $json.tomador_email || \"\",\n    c_ind_op: $json.c_ind_op || \"\",\n    ind_zfm_alc: $json.ind_zfm_alc || \"\",\n    natureza_operacao_padrao: $json.natureza_operacao_padrao || \"\",\n    regime_tributario_padrao: $json.regime_tributario_padrao || \"\",\n    codigo_tributario_municipio_padrao: $json.codigo_tributario_municipio_padrao || \"\",\n    servico_padrao: $json.servico_padrao || \"\"\n  }) }}'::jsonb,\n  NOW(),\n  NOW()\nWHERE NOT EXISTS (\n  SELECT 1\n  FROM automacao.notas_fiscais\n  WHERE referencia_externa = '{{ $json.ref_nf || \"\" }}'\n);",
+        "options": {}
+      },
+      "id": "1d201e47-f272-4571-a2a2-f9845c2f3556",
+      "name": "Salvar Solicitacao NF",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -1504,
+        192
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE automacao.notas_fiscais\nSET\n  status_emissao = CASE\n    WHEN '{{ $json.nf_erro_mensagem || \"\" }}' <> '' THEN 'erro'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%erro%' THEN 'erro'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%rejeit%' THEN 'erro'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%cancelad%' THEN 'cancelado'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%autorizado%' THEN 'autorizado'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%emitid%' THEN 'autorizado'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%processad%' THEN 'autorizado'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%processando%' THEN 'processando'\n    WHEN LOWER('{{ $json.nf_status || \"\" }}') LIKE '%pendente%' THEN 'processando'\n    ELSE 'processando'\n  END,\n  status_focus = '{{ $json.nf_status || \"\" }}',\n  numero_nfse = COALESCE(NULLIF('{{ $json.nf_numero || \"\" }}', ''), numero_nfse),\n  codigo_verificacao = COALESCE(NULLIF('{{ $json.nf_codigo_verificacao || \"\" }}', ''), codigo_verificacao),\n  protocolo_autorizacao = COALESCE(NULLIF('{{ $json.nf_protocolo_autorizacao || \"\" }}', ''), protocolo_autorizacao),\n  resposta_api = '{{ JSON.stringify($json.retorno_nf || {}) }}'::jsonb,\n  updated_at = NOW()\nWHERE referencia_externa = '{{ $json.ref_nf }}';",
+        "options": {}
+      },
+      "id": "ef96162f-bc2e-423f-81ef-93b4e3380e88",
+      "name": "Atualizar Retorno NF",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -512,
+        304
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const d = $json || {};\nconst codigo = String(d.nf_erro_codigo || d.retorno_nf?.erros?.[0]?.codigo || '').trim();\nconst mensagemTecnica = String(d.nf_erro_mensagem || d.retorno_nf?.erros?.[0]?.mensagem || '').trim();\n\nlet tipoErro = 'generico';\nlet mensagemCliente = 'Recebi sua solicitação, mas a emissão não pôde ser concluída agora. Vou verificar a pendência e seguir com o atendimento.';\n\nif (codigo === 'E0160') {\n  tipoErro = 'cadastro_prestador_simples_nacional';\n  mensagemCliente = 'Recebi sua solicitação, mas a emissão não pôde ser concluída agora por uma divergência cadastral do emitente. Vou tratar essa pendência e seguir com a emissão.';\n} else if (mensagemTecnica) {\n  tipoErro = 'erro_focus';\n  mensagemCliente = 'Recebi sua solicitação, mas a emissão não pôde ser concluída agora por uma pendência interna de cadastro ou validação. Vou verificar isso e seguir com o atendimento.';\n}\n\nreturn [{\n  json: {\n    ...d,\n    tipo_erro_emissao: tipoErro,\n    mensagem_saida: mensagemCliente,\n    mensagem_tecnica_emissao: mensagemTecnica,\n  }\n}];"
+      },
+      "id": "6f0b7b9c-889d-4ddb-bd60-36e039ab3f00",
+      "name": "AJUSTE SÊNIOR | Classificar Erro Emissão",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        320,
+        256
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO automacao.contexto_nf (\n  chat_id,\n  etapa,\n  dados_parciais,\n  ultima_pergunta,\n  status_atendimento,\n  created_at,\n  updated_at\n)\nVALUES (\n  '{{ $json.context_key_sql }}',\n  'erro_emissao',\n  '{{ JSON.stringify({\n    nome_tomador: $json.nome_tomador || \"\",\n    cpf_cnpj: $json.cpf_cnpj || \"\",\n    valor: $json.valor || \"\",\n    servico: $json.servico || $json.servico_padrao || \"\",\n    descricao: $json.descricao || \"\",\n    data: $json.data || \"\",\n    codigo_servico: $json.codigo_servico || \"\",\n    codigo_tributario_municipio: $json.codigo_tributario_municipio || $json.codigo_tributario_municipio_padrao || \"\",\n    natureza_operacao: $json.natureza_operacao || $json.natureza_operacao_padrao || \"\",\n    regime_tributario: $json.regime_tributario || $json.regime_tributario_padrao || \"\",\n    codigo_municipio_prestacao: $json.codigo_municipio_prestacao || $json.codigo_municipio_prestacao_padrao || \"\",\n    tomador_logradouro: $json.tomador_logradouro || \"\",\n    tomador_numero: $json.tomador_numero || \"\",\n    tomador_complemento: $json.tomador_complemento || \"\",\n    tomador_bairro: $json.tomador_bairro || \"\",\n    tomador_codigo_municipio: $json.tomador_codigo_municipio || \"\",\n    tomador_uf: $json.tomador_uf || \"\",\n    tomador_cep: $json.tomador_cep || \"\",\n    tomador_email: $json.tomador_email || \"\",\n    c_ind_op: $json.c_ind_op || \"\",\n    ind_zfm_alc: $json.ind_zfm_alc || \"\",\n    natureza_operacao_padrao: $json.natureza_operacao_padrao || \"\",\n    regime_tributario_padrao: $json.regime_tributario_padrao || \"\",\n    codigo_tributario_municipio_padrao: $json.codigo_tributario_municipio_padrao || \"\",\n    servico_padrao: $json.servico_padrao || \"\",\n    ref_nf: $json.ref_nf || \"\",\n    nf_erro_codigo: $json.nf_erro_codigo || \"\",\n    nf_erro_mensagem: $json.nf_erro_mensagem || \"\",\n    tipo_erro_emissao: $json.tipo_erro_emissao || \"\"\n  }) }}'::jsonb,\n  'erro_emissao',\n  'pendencia_interna',\n  NOW(),\n  NOW()\n)\nON CONFLICT (chat_id)\nDO UPDATE SET\n  etapa = EXCLUDED.etapa,\n  dados_parciais = EXCLUDED.dados_parciais,\n  ultima_pergunta = EXCLUDED.ultima_pergunta,\n  status_atendimento = EXCLUDED.status_atendimento,\n  updated_at = NOW();",
+        "options": {}
+      },
+      "id": "5102dc41-fa42-465d-b703-ef24bb0a3960",
+      "name": "AJUSTE SÊNIOR | Salvar Contexto Erro Emissão",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        576,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "nf-com-erro",
+              "leftValue": "={{ (() => { const s = String($json.nf_status || $json.status || '').toLowerCase().trim(); const msg = String($json.nf_erro_mensagem || '').trim(); return msg !== '' || s.includes('erro') || s.includes('rejeit') || s.includes('cancelad'); })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f4fd6369-cc23-4ace-b5b1-ce6303f809fa",
+      "name": "NF Com Erro?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        32,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const retorno = $json || {};\n\nfunction str(v, fallback = '') {\n  return String(v ?? fallback).trim();\n}\n\nfunction toInt(v, fallback) {\n  const n = Number(v);\n  return Number.isFinite(n) ? Math.trunc(n) : fallback;\n}\n\nfunction getNodeJsonSafe(nodeName, runIndex = 0, itemIndex = 0) {\n  try {\n    const data = $items(nodeName, runIndex, itemIndex);\n    return Array.isArray(data) && data[0]?.json ? data[0].json : {};\n  } catch (e) {\n    return {};\n  }\n}\n\n// Busca segura de contexto anterior.\n// Se o node não tiver sido executado nesta execução, volta {} e o fluxo segue.\nconst basePreparar = getNodeJsonSafe('Preparar Ref NF', 0, 0);\nconst preValidarV2 = getNodeJsonSafe('AJUSTE SÊNIOR | Pré-validar Payload Focus1', 0, 0);\nconst preValidarV1 = getNodeJsonSafe('AJUSTE SÊNIOR | Pré-validar Payload Focus', 0, 0);\nconst basePreValidar = Object.keys(preValidarV2 || {}).length ? preValidarV2 : preValidarV1;\nconst baseTenant = getNodeJsonSafe('Aplicar Tenant + Contexto', 0, 0);\n\n// Merge com prioridade para o retorno atual da Focus\nconst base = {\n  ...baseTenant,\n  ...basePreparar,\n  ...basePreValidar,\n  ...retorno,\n};\n\n// Normalização dos campos principais\nconst ref = str(retorno.ref || base.ref || base.ref_nf);\nconst ref_nf = str(base.ref_nf || retorno.ref || base.ref);\n\nconst status = str(retorno.status || base.status || 'desconhecido');\nconst numero_rps = str(retorno.numero_rps || base.numero_rps);\nconst serie_rps = str(retorno.serie_rps || base.serie_rps || '1');\nconst tipo_rps = str(retorno.tipo_rps || base.tipo_rps || '1');\nconst cnpj_prestador = str(retorno.cnpj_prestador || base.cnpj_prestador);\n\nconst polling_interval_seconds = toInt(\n  base.polling_interval_seconds ??\n  base.intervalo_polling_segundos ??\n  base.poll_interval_seconds ??\n  10,\n  10\n);\n\nconst polling_max_attempts = toInt(\n  base.polling_max_attempts ??\n  base.max_polling_attempts ??\n  base.max_tentativas_polling ??\n  30,\n  30\n);\n\nconst polling_attempt = toInt(\n  base.polling_attempt ??\n  base.tentativa_polling ??\n  0,\n  0\n);\n\n// Status que ainda exigem consulta posterior\nconst statusEmProcessamento = [\n  'processando_autorizacao',\n  'processando_cancelamento',\n  'processando',\n  'pendente',\n];\n\nconst deveContinuarPolling = statusEmProcessamento.includes(status);\n\n// Horário estimado da próxima consulta\nconst proximaConsultaEm = new Date(\n  Date.now() + polling_interval_seconds * 1000\n).toISOString();\n\nreturn [\n  {\n    json: {\n      ...base,\n\n      // padronização principal\n      ref,\n      ref_nf,\n      status,\n      cnpj_prestador,\n      numero_rps,\n      serie_rps,\n      tipo_rps,\n\n      // metadados de polling\n      polling_attempt,\n      polling_max_attempts,\n      polling_interval_seconds,\n      polling_deve_continuar: deveContinuarPolling,\n      proxima_consulta_em: proximaConsultaEm,\n\n      // debug operacional\n      polling_debug: {\n        versao: 'v1.1.0',\n        origem_contexto: {\n          retorno_emitir_nf_focus: Object.keys(retorno).length > 0,\n          preparar_ref_nf: Object.keys(basePreparar).length > 0,\n          pre_validar_payload_focus: Object.keys(basePreValidar).length > 0,\n          aplicar_tenant_contexto: Object.keys(baseTenant).length > 0,\n        },\n        status_recebido: status,\n        usou_execucao_parcial_ou_contexto_incompleto:\n          Object.keys(basePreValidar).length === 0,\n      },\n    }\n  }\n];"
+      },
+      "id": "a9eadf05-9be1-4259-b56f-9246c56dde23",
+      "name": "AJUSTE SÊNIOR | Inicializar Polling NF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $items('Tratar Retorno NF', 0, 0)?.[0]?.json || {};\nconst atualizacao = $json || {};\n\nreturn [{\n  json: {\n    ...base,\n    db_update: atualizacao\n  }\n}];"
+      },
+      "id": "dc9bf3e6-04fe-4872-a7dd-d5ef04495ed1",
+      "name": "AJUSTE SÊNIOR | Restaurar Contexto Pós-DB",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -320,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "loop-processando",
+              "leftValue": "={{ (() => { const s = String($json.nf_status || $json.status || '').toLowerCase().trim(); const tentativa = Number($json.polling_attempt || 0); const max = Number($json.polling_max_attempts || 30); const r = $json.retorno_nf || {}; const palavrasOk = ['autorizado','autorizada','emitida','emitido','processada','processado']; const autorizado = palavrasOk.some((w) => s.includes(w)) || !!(($json.nf_numero || $json.nf_pdf || $json.nf_xml || $json.nf_url_consulta || r.numero_nfse || r.numero || r.url_danfse)); const erro = String($json.nf_erro_mensagem || '').trim() !== '' || s.includes('erro') || s.includes('rejeit') || s.includes('cancelad'); const procList = ['processando_autorizacao','processando_cancelamento','processando','pendente']; const proc = procList.includes(s); return !autorizado && !erro && proc && tentativa < max; })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6658ce52-5a0d-4ee9-b576-107bcec3289f",
+      "name": "AJUSTE SÊNIOR | Continuar Polling?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        320,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json || {};\nconst tentativa = Number(d.polling_attempt || 0) + 1;\nconst intervalo = Number(d.polling_interval_seconds || 10);\nreturn [{\n  json: {\n    ...d,\n    polling_attempt: tentativa,\n    polling_max_attempts: Number(d.polling_max_attempts || 30),\n    polling_interval_seconds: intervalo,\n    proxima_consulta_em: new Date(Date.now() + intervalo * 1000).toISOString()\n  }\n}];"
+      },
+      "id": "c40d7da8-b0f5-4495-a79a-9fff9f20f2bb",
+      "name": "AJUSTE SÊNIOR | Incrementar Polling NF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $items('AJUSTE SÊNIOR | Classificar Erro Emissão', 0, 0)?.[0]?.json || {};\nconst atualizacao = $json || {};\n\nreturn [{\n  json: {\n    ...base,\n    db_update: atualizacao\n  }\n}];"
+      },
+      "id": "70c93896-9941-4967-bf32-455510db792a",
+      "name": "AJUSTE SÊNIOR | Restaurar Contexto Erro Emissão",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atualizacao = $json || {};\nfunction pickBranch(nodeName, outputIndex) {\n  try {\n    const arr = $items(nodeName, outputIndex, 0);\n    return arr && arr[0] && arr[0].json ? arr[0].json : {};\n  } catch (e) {\n    return {};\n  }\n}\nconst fromPollingFalse = pickBranch('AJUSTE SÊNIOR | Continuar Polling?', 1);\nconst fromNfErroFalse = pickBranch('NF Com Erro?', 1);\nconst base = Object.keys(fromPollingFalse).length ? fromPollingFalse : fromNfErroFalse;\nreturn [{\n  json: {\n    ...base,\n    ...atualizacao,\n    db_update: atualizacao\n  }\n}];"
+      },
+      "id": "a7dc7689-aeec-49bd-86d0-6352015020cf",
+      "name": "AJUSTE SÊNIOR | Restaurar Contexto Processando",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        672
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ Number($json.polling_interval_seconds || 10) }}"
+      },
+      "id": "76bb7c22-bd81-40a3-aa17-6f860c8a04a6",
+      "name": "Aguardar Processamento NF",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -960,
+        320
+      ],
+      "webhookId": "b0028e05-732e-4888-8238-97817aed91bf"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "b2e956fd-237f-49dc-ad85-5e0d07f05baa",
+              "leftValue": "={{ $json.erro_envio === false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -896,
+        928
+      ],
+      "id": "42d57c98-0caf-4844-aef6-f0c230814e6a",
+      "name": "Pode Enviar?"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH src AS (\n  SELECT\n    '{{ ($json.payload_original.body.instance || \"\") }}'::text AS instance_name,\n    regexp_replace('{{ (($json.payload_original.body.sender || \"\") + \"\") }}', '\\D', '', 'g')::text AS sender_number\n)\nSELECT\n  COALESCE(t.id::text, 'default') AS tenant_id,\n  COALESCE(t.slug, 'default') AS tenant_slug,\n  COALESCE(t.nome, 'Tenant Default') AS tenant_nome,\n  COALESCE(t.whatsapp_instance, src.instance_name, 'teste') AS whatsapp_instance,\n  COALESCE(t.debounce_seconds, 10) AS debounce_seconds,\n\n  COALESCE(\n    t.focus_base_url,\n    CASE\n      WHEN COALESCE(t.tipo_emissao_nfse, 'municipal') = 'nacional'\n        THEN 'https://api.focusnfe.com.br/v2/nfsen'\n      ELSE 'https://api.focusnfe.com.br/v2/nfse'\n    END\n  ) AS focus_base_url,\n\n  COALESCE(t.focus_token, 'SEU_TOKEN_AQUI') AS focus_token,\n  COALESCE(t.focus_prestador_id, '') AS focus_prestador_id,\n  COALESCE(NULLIF(to_jsonb(t)->>'inscricao_municipal_prestador', ''), NULLIF(to_jsonb(t)->>'inscricao_municipal', ''), '') AS inscricao_municipal_prestador,\n  COALESCE(t.cnpj_prestador, '37229907000137') AS cnpj_prestador,\n  COALESCE(t.codigo_municipio_emissora, '3504107') AS codigo_municipio_emissora,\n  COALESCE(t.codigo_municipio_prestacao_padrao, '3504107') AS codigo_municipio_prestacao_padrao,\n  COALESCE(t.codigo_opcao_simples_nacional, '1') AS codigo_opcao_simples_nacional,\n  COALESCE(t.regime_especial_tributacao, '1') AS regime_especial_tributacao,\n  COALESCE(t.codigo_tributacao_nacional_iss_padrao, '010701') AS codigo_tributacao_nacional_iss_padrao,\n  COALESCE(t.ambiente_nfse, 'producao') AS ambiente_nfse,\n  COALESCE(t.openai_api_key, '') AS openai_api_key,\n\n  COALESCE(t.natureza_operacao_padrao, '1') AS natureza_operacao_padrao,\n  COALESCE(t.regime_tributario_padrao, '3') AS regime_tributario_padrao,\n  COALESCE(t.codigo_tributario_municipio_padrao, '010701') AS codigo_tributario_municipio_padrao,\n  COALESCE(t.servico_padrao, 'suporte técnico em informática') AS servico_padrao,\n  COALESCE(t.tipo_emissao_nfse, 'municipal') AS tipo_emissao_nfse\n\nFROM src\nLEFT JOIN automacao.tenants t\n  ON t.ativo = TRUE\n AND (\n   (src.instance_name <> '' AND t.whatsapp_instance = src.instance_name)\n   OR (src.sender_number <> '' AND regexp_replace(COALESCE(t.whatsapp_sender_number, ''), '\\D', '', 'g') = src.sender_number)\n )\nORDER BY\n  CASE WHEN t.whatsapp_instance = src.instance_name THEN 0 ELSE 1 END,\n  t.id NULLS LAST\nLIMIT 1;",
+        "options": {}
+      },
+      "id": "86e308de-87f7-4c1c-a81c-f6bccc70047d",
+      "name": "Resolver Tenant SaaS",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -3744,
+        576
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "S7Jk5DK8dFZyxXXO",
+          "name": "Postgres account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const entrada = $items('Normalizar Entrada', 0, 0)?.[0]?.json || {};\nconst tenant = $json || {};\n\nconst chatIdOriginal = String(entrada.chat_id || '').trim();\nconst senderNumber = String(chatIdOriginal)\n  .replace('@s.whatsapp.net', '')\n  .replace('@c.us', '')\n  .replace(/\\D/g, '');\n\nconst tenantId = String(tenant.tenant_id || 'default').trim();\nconst contextKey = `${tenantId}::${chatIdOriginal || 'sem_chat'}`;\nconst debounceSeconds = Math.max(3, Number(tenant.debounce_seconds || 10));\nconst nowTs = Date.now().toString();\n\nfunction sqlStr(s) {\n  return String(s ?? '').replace(/'/g, \"''\");\n}\n\nreturn [{\n  json: {\n    ...entrada,\n    ...tenant,\n    chat_id_original: chatIdOriginal,\n    sender_number: senderNumber,\n    context_key: contextKey,\n    context_key_sql: sqlStr(contextKey),\n    chat_id_sql: sqlStr(chatIdOriginal),\n    debounce_seconds: debounceSeconds,\n    debounce_execution_ts: nowTs,\n    debounce_list_key: `wa:${tenantId}:${senderNumber || 'sem_numero'}:buffer`,\n    debounce_ts_key: `wa:${tenantId}:${senderNumber || 'sem_numero'}:last_ts`\n  }\n}];"
+      },
+      "id": "f77ba13a-a391-48e3-be33-285fca46fb02",
+      "name": "Aplicar Tenant + Contexto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3552,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "set",
+        "key": "={{ $json.debounce_ts_key }}",
+        "value": "={{ $json.debounce_execution_ts }}",
+        "expire": true,
+        "ttl": "={{ Number($json.debounce_seconds || 10) + 120 }}"
+      },
+      "id": "26c9ae20-afc6-4a68-9f5c-580f43875435",
+      "name": "Redis | Marcar Debounce Atual",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -3360,
+        576
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "push",
+        "list": "={{ $json.debounce_list_key }}",
+        "messageData": "={{ JSON.stringify({ ts: $json.debounce_execution_ts, text: $json.texto_usuario || '', recebido_em: $json.recebido_em || new Date().toISOString(), chat_id_original: $json.chat_id_original || '' }) }}",
+        "tail": true
+      },
+      "id": "26fdd43a-d9f9-4e60-9231-6de28c05f691",
+      "name": "Redis | Empilhar Mensagem",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -3168,
+        576
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": "={{ Number($json.debounce_seconds || 10) }}"
+      },
+      "id": "31ec4d40-535a-45eb-9f98-340da4cde99b",
+      "name": "Aguardar Debounce SaaS",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -2976,
+        576
+      ],
+      "webhookId": "ec6697b8-26db-41ed-b463-b42ef0962e98"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "debounce_last_ts",
+        "key": "={{ $json.debounce_ts_key }}",
+        "options": {}
+      },
+      "id": "d14e7728-e202-45c1-a2bd-d61f42d2381f",
+      "name": "Redis | Ler Debounce Atual",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -2864,
+        576
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "3561fd23-f071-4574-a8c6-8c327e3ae9a1",
+              "leftValue": "={{ String($json.debounce_last_ts || '') === String($json.debounce_execution_ts || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2ee9062b-9a6e-4a1d-88c4-3fa011b3d555",
+      "name": "Última Execução Debounce?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -2528,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9d019da7-67e5-409e-bcf5-d0b09d029aea",
+              "name": "ignored",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "608ed044-c43c-49e2-abd6-2539b3ae7837",
+              "name": "reason",
+              "value": "debounce_execucao_antiga",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "163bb4aa-2f0b-496f-8df3-37920b33f054",
+      "name": "Ignorar Debounce Antigo",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -2416,
+        704
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "debounce_messages",
+        "key": "={{ $json.debounce_list_key }}",
+        "keyType": "list",
+        "options": {}
+      },
+      "id": "3befa47f-06cb-4e6a-9d06-cb5f8d682108",
+      "name": "Redis | Obter Buffer Mensagens",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -2416,
+        400
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst bruto = atual.debounce_messages;\nconst lista = Array.isArray(bruto) ? bruto : (bruto ? [bruto] : []);\n\nconst normalizados = lista\n  .map((item) => {\n    if (typeof item === 'string') {\n      try {\n        return JSON.parse(item);\n      } catch {\n        return { text: item };\n      }\n    }\n    return item || {};\n  })\n  .filter(Boolean);\n\nconst textos = normalizados\n  .map((m) => String(m.text || '').trim())\n  .filter((t) => t.length > 0);\n\nconst textoConsolidado = textos.length > 0\n  ? textos.join('\\n')\n  : String(atual.texto_usuario || '').trim();\n\nreturn [{\n  json: {\n    ...atual,\n    texto_usuario_original: atual.texto_usuario || '',\n    texto_usuario: textoConsolidado,\n    debounce_message_count: textos.length || (textoConsolidado ? 1 : 0),\n    debounce_payload: normalizados\n  }\n}];"
+      },
+      "id": "1f7836a8-410a-46c0-aa80-e2397fbe4470",
+      "name": "Consolidar Mensagens Debounce",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2224,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "key": "={{ $json.debounce_list_key }}"
+      },
+      "id": "b791a1d0-92ff-4267-acb7-394d6f655e42",
+      "name": "Redis | Limpar Buffer Mensagens",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -2016,
+        368
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "key": "={{ $json.debounce_ts_key }}"
+      },
+      "id": "1c52d447-cb15-4f1f-9143-9004e288eb4c",
+      "name": "Redis | Limpar Debounce Atual",
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -1808,
+        384
+      ],
+      "credentials": {
+        "redis": {
+          "id": "fkdw9eF5lxawxHF0",
+          "name": "Redis account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst base = $items('Aguardar Debounce SaaS', 0, 0)?.[0]?.json || {};\n\nreturn [{\n  json: {\n    ...base,\n    ...atual,\n    debounce_last_ts: String(atual.debounce_last_ts ?? base.debounce_last_ts ?? '').trim(),\n    debounce_execution_ts: String(base.debounce_execution_ts ?? atual.debounce_execution_ts ?? '').trim()\n  }\n}];"
+      },
+      "id": "6e40d9d2-51ff-4ef2-aaa3-2b0ffef01e23",
+      "name": "Mesclar Debounce Atual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2720,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst base = $items('Mesclar Debounce Atual', 0, 0)?.[0]?.json\n  || $items('Aguardar Debounce SaaS', 0, 0)?.[0]?.json\n  || {};\n\nconst bruto = atual.debounce_messages;\nconst debounce_messages = Array.isArray(bruto)\n  ? bruto\n  : (bruto !== undefined && bruto !== null && bruto !== '' ? [bruto] : []);\n\nreturn [{\n  json: {\n    ...base,\n    ...atual,\n    debounce_messages\n  }\n}];"
+      },
+      "id": "d3f45841-4ee6-4fa1-8943-476032fbabdf",
+      "name": "Mesclar Buffer Debounce",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2240,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst tenant = $items('Aplicar Tenant + Contexto', 0, 0)?.[0]?.json || {};\nconst ref = $items('Preparar Ref NF', 0, 0)?.[0]?.json || {};\n\nconst merge = {\n  ...tenant,\n  ...ref,\n  ...atual,\n};\n\nfunction onlyDigits(v) {\n  return String(v || '').replace(/\\D/g, '');\n}\n\nfunction str(v, fallback = '') {\n  return String(v ?? fallback).trim();\n}\n\nfunction toMoney(v) {\n  const s = String(v ?? '0').trim();\n  if (!s) return 0;\n  const normalized = s.replace(/\\./g, '').replace(',', '.');\n  const n = Number(normalized);\n  return Number.isFinite(n) ? n : 0;\n}\n\nfunction toDateISO(dateInput) {\n  const fonte = str(dateInput);\n  if (/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(fonte)) {\n    const [dd, mm, yyyy] = fonte.split('/');\n    return `${yyyy}-${mm}-${dd}`;\n  }\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(fonte)) {\n    return fonte;\n  }\n  return new Date().toISOString().slice(0, 10);\n}\n\nfunction pushIfFilled(obj, key, value) {\n  const isNumber = typeof value === 'number' && Number.isFinite(value);\n  const isString = typeof value === 'string' && value.trim() !== '';\n  if (isNumber || isString) obj[key] = value;\n}\n\nconst cpfCnpjFonte =\n  merge.cpf_cnpj ??\n  merge.cpfCnpj ??\n  merge.documento ??\n  merge.documento_tomador ??\n  merge.cnpj_tomador ??\n  merge.cpf_tomador ??\n  '';\n\nconst rawDoc = onlyDigits(cpfCnpjFonte);\nconst cnpjPrestador = onlyDigits(merge.cnpj_prestador);\nconst codigoMunicipioEmissora = onlyDigits(\n  merge.codigo_municipio_emissora ||\n  merge.codigo_municipio_prestacao_padrao ||\n  ''\n);\n\nconst codigoMunicipioPrestacao = onlyDigits(\n  merge.codigo_municipio_prestacao ||\n  merge.codigo_municipio_prestacao_padrao ||\n  merge.codigo_municipio_emissora ||\n  ''\n);\n\nconst codigoMunicipioTomador = onlyDigits(merge.tomador_codigo_municipio);\n\nconst codigoTribNacionalIss = onlyDigits(\n  merge.codigo_tributacao_nacional_iss ||\n  merge.codigo_servico ||\n  merge.codigo_tributacao_nacional_iss_padrao ||\n  ''\n);\n\nconst valorServico = toMoney(merge.valor);\nconst dataCompetencia = toDateISO(merge.data);\nconst dataEmissao = `${dataCompetencia}T00:00:00-03:00`;\n\nconst codigoOpcaoSimplesNacional = str(\n  merge.codigo_opcao_simples_nacional,\n  '3'\n);\n\nconst regimeEspecialTributacao = str(\n  merge.regime_especial_tributacao,\n  '0'\n);\n\nconst regimeTributarioSimplesNacional = str(\n  merge.regime_tributario_simples_nacional,\n  '1'\n);\n\nconst razaoSocialTomador = str(merge.nome_tomador);\nconst descricaoServico = str(merge.descricao);\n\nconst emailTomador = str(merge.tomador_email);\nconst logradouroTomador = str(merge.tomador_logradouro);\nconst numeroTomador = str(merge.tomador_numero);\nconst complementoTomador = str(merge.tomador_complemento);\nconst bairroTomador = str(merge.tomador_bairro);\nconst ufTomador = str(merge.tomador_uf).toUpperCase();\nconst cepTomador = onlyDigits(merge.tomador_cep);\n\nconst tributacaoIss = str(merge.tributacao_iss, '1');\nconst tipoRetencaoIss = str(merge.tipo_retencao_iss, '1');\n\nconst aliquotaIss = Number(\n  str(\n    merge.aliquota_iss ??\n    merge.aliquota_iss_padrao ??\n    '0,05'\n  ).replace(',', '.')\n);\n\nconst valorIssInformado = str(merge.valor_iss);\nconst valorIss = valorIssInformado !== ''\n  ? Number(valorIssInformado.replace(',', '.'))\n  : Number((valorServico * aliquotaIss).toFixed(2));\n\nconst percFed = str(merge.percentual_total_tributos_federais, '0.00');\nconst percEst = str(merge.percentual_total_tributos_estaduais, '0.00');\nconst percMun = str(merge.percentual_total_tributos_municipais, '0.00');\n\nconst codigoNbs = str(merge.codigo_nbs);\nconst codigoTribMunicipalIss = str(merge.codigo_tributacao_municipal_iss);\nconst inscricaoMunicipalPrestador = str(merge.inscricao_municipal_prestador);\n\nconst enviarImPrestador = (\n  String(\n    merge.enviar_im_prestador_nfse_nacional ??\n    merge.enviar_im_prestador ??\n    'false'\n  ).toLowerCase() === 'true'\n);\n\nconst erros = [];\nconst warnings = [];\n\nif (!str(merge.focus_token)) erros.push('focus_token: não informado');\nif (!str(merge.focus_base_url)) erros.push('focus_base_url: não informado');\nif (!str(merge.ref_nf)) erros.push('ref_nf: não informado');\n\nif (cnpjPrestador.length !== 14) {\n  erros.push(`cnpj_prestador inválido. Recebido=\"${merge.cnpj_prestador || ''}\"`);\n}\n\nif (codigoMunicipioEmissora.length !== 7) {\n  erros.push(`codigo_municipio_emissora inválido. Recebido=\"${merge.codigo_municipio_emissora || ''}\"`);\n}\n\nif (!(rawDoc.length === 11 || rawDoc.length === 14)) {\n  erros.push(`cpf/cnpj tomador inválido. Recebido=\"${cpfCnpjFonte}\"`);\n}\n\nif (!razaoSocialTomador) erros.push('razao_social_tomador não informada');\nif (!descricaoServico) erros.push('descricao_servico não informada');\n\nif (!(valorServico > 0)) {\n  erros.push(`valor_servico inválido. Recebido=\"${merge.valor || ''}\"`);\n}\n\nif (codigoMunicipioPrestacao.length !== 7) {\n  erros.push(`codigo_municipio_prestacao inválido. Recebido=\"${merge.codigo_municipio_prestacao || ''}\"`);\n}\n\nif (codigoTribNacionalIss.length !== 6) {\n  erros.push(`codigo_tributacao_nacional_iss inválido. Recebido=\"${merge.codigo_tributacao_nacional_iss || merge.codigo_servico || merge.codigo_tributacao_nacional_iss_padrao || ''}\"`);\n}\n\nif (!['1', '2', '3'].includes(codigoOpcaoSimplesNacional)) {\n  erros.push(`codigo_opcao_simples_nacional inválido. Recebido=\"${codigoOpcaoSimplesNacional}\"`);\n}\n\nif (!['0', '1', '2', '3', '4', '5', '6', '9'].includes(regimeEspecialTributacao)) {\n  erros.push(`regime_especial_tributacao inválido. Recebido=\"${regimeEspecialTributacao}\"`);\n}\n\nif (codigoOpcaoSimplesNacional === '3' && !['1', '2', '3'].includes(regimeTributarioSimplesNacional)) {\n  erros.push(`regime_tributario_simples_nacional obrigatório e inválido para optante ME/EPP. Recebido=\"${regimeTributarioSimplesNacional}\"`);\n}\n\nif (!['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(tributacaoIss)) {\n  erros.push(`tributacao_iss inválido. Recebido=\"${tributacaoIss}\"`);\n}\n\nif (!['1', '2'].includes(tipoRetencaoIss)) {\n  erros.push(`tipo_retencao_iss inválido. Recebido=\"${tipoRetencaoIss}\"`);\n}\n\nif (!(valorIss >= 0)) {\n  erros.push(`valor_iss inválido. Recebido=\"${valorIss}\"`);\n}\n\nif (codigoMunicipioTomador && codigoMunicipioTomador.length !== 7) {\n  warnings.push('tomador_codigo_municipio informado mas inválido; não enviado');\n}\n\nif (!enviarImPrestador && inscricaoMunicipalPrestador) {\n  warnings.push('inscricao_municipal_prestador disponível mas omitida por política anti-E0120');\n}\n\nif (erros.length) {\n  throw new Error('Pré-validação Focus NFS-e Nacional falhou: ' + erros.join(' | '));\n}\n\nconst payloadFocus = {\n  data_emissao: dataEmissao,\n  data_competencia: dataCompetencia,\n  codigo_municipio_emissora: Number(codigoMunicipioEmissora),\n  cnpj_prestador: cnpjPrestador,\n  codigo_opcao_simples_nacional: Number(codigoOpcaoSimplesNacional),\n  regime_especial_tributacao: Number(regimeEspecialTributacao),\n  razao_social_tomador: razaoSocialTomador,\n  codigo_municipio_prestacao: Number(codigoMunicipioPrestacao),\n  codigo_tributacao_nacional_iss: codigoTribNacionalIss,\n  descricao_servico: descricaoServico,\n  valor_servico: Number(valorServico.toFixed(2)),\n  valor_iss: Number(Number(valorIss).toFixed(2)),\n  tributacao_iss: Number(tributacaoIss),\n  tipo_retencao_iss: Number(tipoRetencaoIss),\n  percentual_total_tributos_federais: percFed,\n  percentual_total_tributos_estaduais: percEst,\n  percentual_total_tributos_municipais: percMun\n};\n\nif (codigoOpcaoSimplesNacional === '3') {\n  payloadFocus.regime_tributario_simples_nacional = Number(regimeTributarioSimplesNacional);\n}\n\nif (rawDoc.length === 14) payloadFocus.cnpj_tomador = rawDoc;\nif (rawDoc.length === 11) payloadFocus.cpf_tomador = rawDoc;\n\n// email pode seguir sozinho\npushIfFilled(payloadFocus, 'email_tomador', emailTomador);\n\n// bloco de endereço do tomador só pode ser enviado se houver cMun válido\nconst temEnderecoTomador =\n  !!cepTomador ||\n  !!logradouroTomador ||\n  !!numeroTomador ||\n  !!complementoTomador ||\n  !!bairroTomador ||\n  !!ufTomador;\n\nconst temMunicipioTomadorValido = codigoMunicipioTomador.length === 7;\n\nif (temMunicipioTomadorValido) {\n  payloadFocus.codigo_municipio_tomador = Number(codigoMunicipioTomador);\n\n  pushIfFilled(payloadFocus, 'cep_tomador', cepTomador);\n  pushIfFilled(payloadFocus, 'logradouro_tomador', logradouroTomador);\n  pushIfFilled(payloadFocus, 'numero_tomador', numeroTomador);\n  pushIfFilled(payloadFocus, 'complemento_tomador', complementoTomador);\n  pushIfFilled(payloadFocus, 'bairro_tomador', bairroTomador);\n  pushIfFilled(payloadFocus, 'uf_tomador', ufTomador);\n} else if (temEnderecoTomador) {\n  warnings.push(\n    'Endereco do tomador omitido porque codigo_municipio_tomador nao foi informado ou nao possui 7 digitos.'\n  );\n}\n\npushIfFilled(payloadFocus, 'codigo_nbs', codigoNbs);\npushIfFilled(payloadFocus, 'codigo_tributacao_municipal_iss', codigoTribMunicipalIss);\n\nif (enviarImPrestador && inscricaoMunicipalPrestador) {\n  payloadFocus.inscricao_municipal_prestador = inscricaoMunicipalPrestador;\n}\n\ndelete payloadFocus.totTrib;\ndelete payloadFocus.indicador_total_tributacao;\n\nconst payloadFocusResumo = {\n  ref_nf: merge.ref_nf || '',\n  tenant: merge.tenant_slug || merge.tenant_id || '',\n  doc_tomador_tipo: rawDoc.length === 14 ? 'cnpj' : (rawDoc.length === 11 ? 'cpf' : 'invalido'),\n  simples_nacional: codigoOpcaoSimplesNacional,\n  regime_sn: codigoOpcaoSimplesNacional === '3' ? regimeTributarioSimplesNacional : '',\n  regime_especial: regimeEspecialTributacao,\n  municipio_emissora: codigoMunicipioEmissora,\n  municipio_prestacao: codigoMunicipioPrestacao,\n  municipio_tomador: temMunicipioTomadorValido ? codigoMunicipioTomador : '',\n  codigo_tributacao: codigoTribNacionalIss,\n  valor_servico: Number(valorServico.toFixed(2)),\n  valor_iss: Number(Number(valorIss).toFixed(2)),\n  envia_im_prestador: enviarImPrestador && !!inscricaoMunicipalPrestador,\n  envia_endereco_tomador: temMunicipioTomadorValido && temEnderecoTomador\n};\n\nconst payloadFocusDebug = {\n  meta: {\n    tenant_id: merge.tenant_id || '',\n    tenant_slug: merge.tenant_slug || '',\n    ref_nf: merge.ref_nf || '',\n    ambiente_nfse: merge.ambiente_nfse || '',\n    tipo_emissao_nfse: merge.tipo_emissao_nfse || 'nacional',\n    gerado_em: new Date().toISOString()\n  },\n  origem_campos: {\n    codigo_opcao_simples_nacional: merge.codigo_opcao_simples_nacional ? 'tenant/input' : 'default_node',\n    regime_tributario_simples_nacional: merge.regime_tributario_simples_nacional ? 'tenant/input' : 'default_node',\n    regime_especial_tributacao: merge.regime_especial_tributacao ? 'tenant/input' : 'default_node',\n    codigo_tributacao_nacional_iss: merge.codigo_tributacao_nacional_iss\n      ? 'codigo_tributacao_nacional_iss'\n      : (merge.codigo_servico ? 'codigo_servico_fallback' : 'codigo_tributacao_nacional_iss_padrao'),\n    valor_servico: merge.valor ? 'input_usuario' : 'default_zero',\n    data_competencia: merge.data ? 'input_usuario' : 'data_atual'\n  },\n  entrada_bruta: {\n    cpf_cnpj: cpfCnpjFonte,\n    valor: merge.valor || '',\n    data: merge.data || '',\n    tomador_codigo_municipio: merge.tomador_codigo_municipio || '',\n    tomador_cep: merge.tomador_cep || '',\n    tomador_logradouro: merge.tomador_logradouro || '',\n    tomador_numero: merge.tomador_numero || '',\n    tomador_bairro: merge.tomador_bairro || '',\n    tomador_uf: merge.tomador_uf || '',\n    inscricao_municipal_prestador: merge.inscricao_municipal_prestador || ''\n  },\n  normalizacao: {\n    raw_doc: rawDoc,\n    cnpj_prestador: cnpjPrestador,\n    codigo_municipio_emissora: codigoMunicipioEmissora,\n    codigo_municipio_prestacao: codigoMunicipioPrestacao,\n    codigo_municipio_tomador: codigoMunicipioTomador,\n    codigo_tributacao_nacional_iss: codigoTribNacionalIss,\n    valor_servico: valorServico,\n    valor_iss: valorIss,\n    data_competencia: dataCompetencia,\n    data_emissao: dataEmissao\n  },\n  decisoes_payload: {\n    usa_cnpj_tomador: rawDoc.length === 14,\n    usa_cpf_tomador: rawDoc.length === 11,\n    envia_codigo_municipio_tomador: temMunicipioTomadorValido,\n    envia_endereco_tomador: temMunicipioTomadorValido && temEnderecoTomador,\n    omite_endereco_tomador_por_falta_cmun: !temMunicipioTomadorValido && temEnderecoTomador,\n    envia_im_prestador: enviarImPrestador && !!inscricaoMunicipalPrestador,\n    envia_codigo_nbs: !!codigoNbs,\n    envia_codigo_tributacao_municipal_iss: !!codigoTribMunicipalIss,\n    envia_regime_tributario_simples_nacional: codigoOpcaoSimplesNacional === '3',\n    remove_totTrib: true,\n    remove_indicador_total_tributacao: true\n  },\n  warnings\n};\n\nreturn [\n  {\n    json: {\n      ...merge,\n      payload_focus: payloadFocus,\n      payload_focus_resumo: payloadFocusResumo,\n      payload_focus_debug: payloadFocusDebug\n    }\n  }\n];"
+      },
+      "id": "c99cf2b4-cd62-48f8-a560-0c3a858b1214",
+      "name": "AJUSTE SÊNIOR | Pré-validar Payload Focus",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1312,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify({\n  \"Authorization\": \"Bearer \" + String($json.openai_api_key || $env.OPENAI_API_KEY || \"\").trim(),\n  \"Content-Type\": \"application/json\"\n}) }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  \"model\": \"gpt-4o-mini\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Retorne apenas JSON válido.\" },\n    { \"role\": \"user\", \"content\": $json.prompt_ia || \"\" }\n  ],\n  \"temperature\": 0\n}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "3dbc1b01-bce9-4965-9822-3451d1cd9ce0",
+      "name": "OpenAI Classificar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -2400,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const atual = $json || {};\nconst tenant = $items('Aplicar Tenant + Contexto', 0, 0)?.[0]?.json || {};\nconst ref = $items('Preparar Ref NF', 0, 0)?.[0]?.json || {};\n\nconst merge = {\n  ...tenant,\n  ...ref,\n  ...atual,\n};\n\nconst PRE_VALIDADOR_VERSAO = 'v3.2.0';\n\n// =========================\n// HELPERS\n// =========================\nfunction onlyDigits(v) {\n  return String(v ?? '').replace(/\\D/g, '');\n}\n\nfunction str(v, fallback = '') {\n  return String(v ?? fallback).trim();\n}\n\nfunction toBool(v, fallback = false) {\n  if (typeof v === 'boolean') return v;\n  const s = str(v).toLowerCase();\n  if (!s) return fallback;\n  if (['1', 'true', 'sim', 'yes', 'y'].includes(s)) return true;\n  if (['0', 'false', 'nao', 'não', 'no', 'n'].includes(s)) return false;\n  return fallback;\n}\n\nfunction isValidYMD(yyyy, mm, dd) {\n  const y = Number(yyyy);\n  const m = Number(mm);\n  const d = Number(dd);\n\n  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;\n  if (m < 1 || m > 12) return false;\n  if (d < 1 || d > 31) return false;\n\n  const dt = new Date(Date.UTC(y, m - 1, d));\n  return (\n    dt.getUTCFullYear() === y &&\n    dt.getUTCMonth() === m - 1 &&\n    dt.getUTCDate() === d\n  );\n}\n\nfunction toDateISO(dateInput) {\n  const fonte = str(dateInput);\n\n  if (!fonte) {\n    throw new Error('data: não informada');\n  }\n\n  if (/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(fonte)) {\n    const [dd, mm, yyyy] = fonte.split('/');\n    if (!isValidYMD(yyyy, mm, dd)) {\n      throw new Error(`data inválida. Recebido=\"${fonte}\"`);\n    }\n    return `${yyyy}-${mm}-${dd}`;\n  }\n\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(fonte)) {\n    const [yyyy, mm, dd] = fonte.split('-');\n    if (!isValidYMD(yyyy, mm, dd)) {\n      throw new Error(`data inválida. Recebido=\"${fonte}\"`);\n    }\n    return fonte;\n  }\n\n  throw new Error(`data inválida. Formatos aceitos: DD/MM/AAAA ou AAAA-MM-DD. Recebido=\"${fonte}\"`);\n}\n\nfunction parseNumberFlexible(value) {\n  if (typeof value === 'number' && Number.isFinite(value)) {\n    return value;\n  }\n\n  let s = str(value);\n  if (!s) return NaN;\n\n  s = s.replace(/\\s/g, '');\n\n  const hasComma = s.includes(',');\n  const hasDot = s.includes('.');\n\n  if (hasComma && hasDot) {\n    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {\n      // 1.234,56\n      s = s.replace(/\\./g, '').replace(',', '.');\n    } else {\n      // 1,234.56\n      s = s.replace(/,/g, '');\n    }\n  } else if (hasComma) {\n    // 1,02\n    s = s.replace(/\\./g, '').replace(',', '.');\n  } else {\n    // 1.02 ou 102\n    s = s.replace(/,/g, '');\n  }\n\n  if (!/^-?\\d+(\\.\\d+)?$/.test(s)) return NaN;\n\n  const n = Number(s);\n  return Number.isFinite(n) ? n : NaN;\n}\n\nfunction toMoney(value, fieldName) {\n  const n = parseNumberFlexible(value);\n  if (!Number.isFinite(n)) {\n    throw new Error(`${fieldName}: valor inválido. Recebido=\"${value ?? ''}\"`);\n  }\n  return n;\n}\n\nfunction pushIfFilled(obj, key, value) {\n  const isNumber = typeof value === 'number' && Number.isFinite(value);\n  const isString = typeof value === 'string' && value.trim() !== '';\n  if (isNumber || isString) {\n    obj[key] = value;\n  }\n}\n\n// =========================\n// CONTROLES DE COMPORTAMENTO\n// =========================\nconst usarFallbackMunicipioTomadorPelaPrestacao = toBool(\n  merge.usar_municipio_prestacao_como_municipio_tomador ??\n  merge.fallback_municipio_tomador_pela_prestacao ??\n  true,\n  true\n);\n\nconst exigirMunicipioTomadorQuandoHouverEndereco = toBool(\n  merge.exigir_municipio_tomador_quando_houver_endereco ??\n  false,\n  false\n);\n\nconst enviarImPrestador = toBool(\n  merge.enviar_im_prestador_nfse_nacional ??\n  merge.enviar_im_prestador ??\n  false,\n  false\n);\n\n// =========================\n// NORMALIZAÇÃO DE CAMPOS\n// =========================\nconst erros = [];\nconst warnings = [];\n\nconst cpfCnpjFonte =\n  merge.cpf_cnpj ??\n  merge.cpfCnpj ??\n  merge.documento ??\n  merge.documento_tomador ??\n  merge.cnpj_tomador ??\n  merge.cpf_tomador ??\n  '';\n\nconst rawDoc = onlyDigits(cpfCnpjFonte);\nconst cnpjPrestador = onlyDigits(merge.cnpj_prestador);\n\nconst codigoMunicipioEmissora = onlyDigits(\n  merge.codigo_municipio_emissora ||\n  merge.codigo_municipio_prestacao_padrao ||\n  ''\n);\n\nconst codigoMunicipioPrestacao = onlyDigits(\n  merge.codigo_municipio_prestacao ||\n  merge.codigo_municipio_prestacao_padrao ||\n  merge.codigo_municipio_emissora ||\n  ''\n);\n\nconst codigoMunicipioTomadorInformado = onlyDigits(\n  merge.tomador_codigo_municipio ||\n  merge.codigo_municipio_tomador ||\n  merge.tomador_municipio_codigo ||\n  ''\n);\n\nconst codigoTribNacionalIss = onlyDigits(\n  merge.codigo_tributacao_nacional_iss ||\n  merge.codigo_servico ||\n  merge.codigo_tributacao_nacional_iss_padrao ||\n  ''\n);\n\n// IMPORTANTE:\n// NÃO usar codigo_tributario_municipio_padrao como fallback aqui,\n// pois no seu ambiente ele está com \"01.07.01\", que não é cTribMun válido.\nconst codigoTribMunicipalIssFonte =\n  merge.codigo_tributacao_municipal_iss ??\n  merge.codigo_tributario_municipio ??\n  '';\n\nconst codigoTribMunicipalIssDigits = onlyDigits(codigoTribMunicipalIssFonte);\nlet codigoTribMunicipalIss = '';\n\nif (str(codigoTribMunicipalIssFonte)) {\n  if (codigoTribMunicipalIssDigits.length === 3) {\n    codigoTribMunicipalIss = codigoTribMunicipalIssDigits;\n  } else {\n    warnings.push(\n      `codigo_tributacao_municipal_iss informado mas inválido; omitido. Recebido=\"${codigoTribMunicipalIssFonte}\"`\n    );\n  }\n}\n\nconst valorServico = toMoney(merge.valor, 'valor_servico');\nconst dataCompetencia = toDateISO(merge.data);\nconst dataEmissao = `${dataCompetencia}T00:00:00-03:00`;\n\nconst codigoOpcaoSimplesNacional = str(\n  merge.codigo_opcao_simples_nacional,\n  '3'\n);\n\nconst regimeEspecialTributacao = str(\n  merge.regime_especial_tributacao,\n  '0'\n);\n\nconst regimeTributarioSimplesNacional = str(\n  merge.regime_tributario_simples_nacional,\n  '1'\n);\n\nconst razaoSocialTomador = str(\n  merge.nome_tomador || merge.razao_social_tomador\n);\n\nconst descricaoServico = str(\n  merge.descricao || merge.descricao_servico\n);\n\nconst emailTomador = str(\n  merge.tomador_email || merge.email_tomador\n);\n\nconst logradouroTomador = str(merge.tomador_logradouro);\nconst numeroTomador = str(merge.tomador_numero);\nconst complementoTomador = str(merge.tomador_complemento);\nconst bairroTomador = str(merge.tomador_bairro);\nconst ufTomador = str(merge.tomador_uf).toUpperCase();\nconst cepTomador = onlyDigits(merge.tomador_cep);\n\nconst tributacaoIss = str(merge.tributacao_iss, '1');\nconst tipoRetencaoIss = str(merge.tipo_retencao_iss, '1');\n\nconst aliquotaIss = parseNumberFlexible(\n  merge.aliquota_iss ??\n  merge.aliquota_iss_padrao ??\n  '0,05'\n);\n\nif (!Number.isFinite(aliquotaIss) || aliquotaIss < 0) {\n  erros.push(`aliquota_iss inválida. Recebido=\"${merge.aliquota_iss ?? merge.aliquota_iss_padrao ?? ''}\"`);\n}\n\nconst valorIssInformado = str(merge.valor_iss);\nconst valorIss = valorIssInformado !== ''\n  ? toMoney(valorIssInformado, 'valor_iss')\n  : Number((valorServico * aliquotaIss).toFixed(2));\n\nconst percFed = str(merge.percentual_total_tributos_federais, '0.00');\nconst percEst = str(merge.percentual_total_tributos_estaduais, '0.00');\nconst percMun = str(merge.percentual_total_tributos_municipais, '0.00');\n\nconst codigoNbs = str(merge.codigo_nbs);\nconst inscricaoMunicipalPrestador = str(merge.inscricao_municipal_prestador);\n\n// =========================\n// VALIDAÇÕES\n// =========================\nif (!str(merge.focus_token)) erros.push('focus_token: não informado');\nif (!str(merge.focus_base_url)) erros.push('focus_base_url: não informado');\nif (!str(merge.ref_nf)) erros.push('ref_nf: não informado');\n\nif (cnpjPrestador.length !== 14) {\n  erros.push(`cnpj_prestador inválido. Recebido=\"${merge.cnpj_prestador || ''}\"`);\n}\n\nif (codigoMunicipioEmissora.length !== 7) {\n  erros.push(`codigo_municipio_emissora inválido. Recebido=\"${merge.codigo_municipio_emissora || ''}\"`);\n}\n\nif (!(rawDoc.length === 11 || rawDoc.length === 14)) {\n  erros.push(`cpf/cnpj tomador inválido. Recebido=\"${cpfCnpjFonte}\"`);\n}\n\nif (!razaoSocialTomador) erros.push('razao_social_tomador não informada');\nif (!descricaoServico) erros.push('descricao_servico não informada');\n\nif (!(valorServico > 0)) {\n  erros.push(`valor_servico inválido. Recebido=\"${merge.valor || ''}\"`);\n}\n\nif (codigoMunicipioPrestacao.length !== 7) {\n  erros.push(`codigo_municipio_prestacao inválido. Recebido=\"${merge.codigo_municipio_prestacao || ''}\"`);\n}\n\nif (codigoTribNacionalIss.length !== 6) {\n  erros.push(\n    `codigo_tributacao_nacional_iss inválido. Recebido=\"${\n      merge.codigo_tributacao_nacional_iss ||\n      merge.codigo_servico ||\n      merge.codigo_tributacao_nacional_iss_padrao ||\n      ''\n    }\"`\n  );\n}\n\nif (!['1', '2', '3'].includes(codigoOpcaoSimplesNacional)) {\n  erros.push(`codigo_opcao_simples_nacional inválido. Recebido=\"${codigoOpcaoSimplesNacional}\"`);\n}\n\nif (!['0', '1', '2', '3', '4', '5', '6', '9'].includes(regimeEspecialTributacao)) {\n  erros.push(`regime_especial_tributacao inválido. Recebido=\"${regimeEspecialTributacao}\"`);\n}\n\nif (\n  codigoOpcaoSimplesNacional === '3' &&\n  !['1', '2', '3'].includes(regimeTributarioSimplesNacional)\n) {\n  erros.push(\n    `regime_tributario_simples_nacional obrigatório e inválido para optante ME/EPP. Recebido=\"${regimeTributarioSimplesNacional}\"`\n  );\n}\n\nif (!['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(tributacaoIss)) {\n  erros.push(`tributacao_iss inválido. Recebido=\"${tributacaoIss}\"`);\n}\n\nif (!['1', '2'].includes(tipoRetencaoIss)) {\n  erros.push(`tipo_retencao_iss inválido. Recebido=\"${tipoRetencaoIss}\"`);\n}\n\nif (!(valorIss >= 0)) {\n  erros.push(`valor_iss inválido. Recebido=\"${valorIss}\"`);\n}\n\n// =========================\n// ENDEREÇO DO TOMADOR\n// =========================\nconst temEnderecoTomador =\n  !!cepTomador ||\n  !!logradouroTomador ||\n  !!numeroTomador ||\n  !!complementoTomador ||\n  !!bairroTomador ||\n  !!ufTomador;\n\nlet codigoMunicipioTomador = codigoMunicipioTomadorInformado;\nlet origemMunicipioTomador = '';\n\nif (codigoMunicipioTomadorInformado) {\n  origemMunicipioTomador = 'informado';\n}\n\nif (codigoMunicipioTomador && codigoMunicipioTomador.length !== 7) {\n  warnings.push('tomador_codigo_municipio informado mas inválido; será desconsiderado');\n  codigoMunicipioTomador = '';\n  origemMunicipioTomador = 'informado_invalido';\n}\n\nif (\n  !codigoMunicipioTomador &&\n  temEnderecoTomador &&\n  usarFallbackMunicipioTomadorPelaPrestacao &&\n  codigoMunicipioPrestacao.length === 7\n) {\n  codigoMunicipioTomador = codigoMunicipioPrestacao;\n  origemMunicipioTomador = 'fallback_codigo_municipio_prestacao';\n  warnings.push(\n    'codigo_municipio_tomador ausente; usado codigo_municipio_prestacao como fallback para envio do endereço do tomador.'\n  );\n}\n\nconst temMunicipioTomadorValido = codigoMunicipioTomador.length === 7;\n\nif (!enviarImPrestador && inscricaoMunicipalPrestador) {\n  warnings.push('inscricao_municipal_prestador disponível mas omitida por política anti-E0120');\n}\n\nif (!temMunicipioTomadorValido && temEnderecoTomador) {\n  const msg = 'Endereço do tomador preenchido sem codigo_municipio_tomador válido.';\n  if (exigirMunicipioTomadorQuandoHouverEndereco) {\n    erros.push(`${msg} Informe o código do município do tomador antes de emitir.`);\n  } else {\n    warnings.push(`${msg} O endereço será omitido do payload.`);\n  }\n}\n\nif (erros.length) {\n  throw new Error('Pré-validação Focus NFS-e Nacional falhou: ' + erros.join(' | '));\n}\n\n// =========================\n// PAYLOAD FINAL\n// =========================\nconst payloadFocus = {\n  data_emissao: dataEmissao,\n  data_competencia: dataCompetencia,\n  codigo_municipio_emissora: Number(codigoMunicipioEmissora),\n  cnpj_prestador: cnpjPrestador,\n  codigo_opcao_simples_nacional: Number(codigoOpcaoSimplesNacional),\n  regime_especial_tributacao: Number(regimeEspecialTributacao),\n  razao_social_tomador: razaoSocialTomador,\n  codigo_municipio_prestacao: Number(codigoMunicipioPrestacao),\n  codigo_tributacao_nacional_iss: codigoTribNacionalIss,\n  descricao_servico: descricaoServico,\n  valor_servico: Number(valorServico.toFixed(2)),\n  valor_iss: Number(Number(valorIss).toFixed(2)),\n  tributacao_iss: Number(tributacaoIss),\n  tipo_retencao_iss: Number(tipoRetencaoIss),\n  percentual_total_tributos_federais: percFed,\n  percentual_total_tributos_estaduais: percEst,\n  percentual_total_tributos_municipais: percMun\n};\n\nif (codigoOpcaoSimplesNacional === '3') {\n  payloadFocus.regime_tributario_simples_nacional = Number(regimeTributarioSimplesNacional);\n}\n\nif (rawDoc.length === 14) payloadFocus.cnpj_tomador = rawDoc;\nif (rawDoc.length === 11) payloadFocus.cpf_tomador = rawDoc;\n\npushIfFilled(payloadFocus, 'email_tomador', emailTomador);\n\nif (temMunicipioTomadorValido) {\n  payloadFocus.codigo_municipio_tomador = Number(codigoMunicipioTomador);\n  pushIfFilled(payloadFocus, 'cep_tomador', cepTomador);\n  pushIfFilled(payloadFocus, 'logradouro_tomador', logradouroTomador);\n  pushIfFilled(payloadFocus, 'numero_tomador', numeroTomador);\n  pushIfFilled(payloadFocus, 'complemento_tomador', complementoTomador);\n  pushIfFilled(payloadFocus, 'bairro_tomador', bairroTomador);\n  pushIfFilled(payloadFocus, 'uf_tomador', ufTomador);\n}\n\npushIfFilled(payloadFocus, 'codigo_nbs', codigoNbs);\n\n// só envia se for realmente válido com 3 dígitos\npushIfFilled(payloadFocus, 'codigo_tributacao_municipal_iss', codigoTribMunicipalIss);\n\nif (enviarImPrestador && inscricaoMunicipalPrestador) {\n  payloadFocus.inscricao_municipal_prestador = inscricaoMunicipalPrestador;\n}\n\ndelete payloadFocus.totTrib;\ndelete payloadFocus.indicador_total_tributacao;\n\n// =========================\n// RESUMO E DEBUG\n// =========================\nconst payloadFocusResumo = {\n  ref_nf: merge.ref_nf || '',\n  tenant: merge.tenant_slug || merge.tenant_id || '',\n  versao_pre_validador: PRE_VALIDADOR_VERSAO,\n  doc_tomador_tipo: rawDoc.length === 14 ? 'cnpj' : (rawDoc.length === 11 ? 'cpf' : 'invalido'),\n  simples_nacional: codigoOpcaoSimplesNacional,\n  regime_sn: codigoOpcaoSimplesNacional === '3' ? regimeTributarioSimplesNacional : '',\n  regime_especial: regimeEspecialTributacao,\n  municipio_emissora: codigoMunicipioEmissora,\n  municipio_prestacao: codigoMunicipioPrestacao,\n  municipio_tomador: temMunicipioTomadorValido ? codigoMunicipioTomador : '',\n  origem_municipio_tomador: origemMunicipioTomador,\n  codigo_tributacao: codigoTribNacionalIss,\n  valor_servico: Number(valorServico.toFixed(2)),\n  valor_iss: Number(Number(valorIss).toFixed(2)),\n  envia_im_prestador: enviarImPrestador && !!inscricaoMunicipalPrestador,\n  envia_endereco_tomador: temMunicipioTomadorValido && temEnderecoTomador,\n  envia_codigo_tributacao_municipal_iss: !!codigoTribMunicipalIss\n};\n\nconst payloadFocusDebug = {\n  meta: {\n    versao_pre_validador: PRE_VALIDADOR_VERSAO,\n    tenant_id: merge.tenant_id || '',\n    tenant_slug: merge.tenant_slug || '',\n    ref_nf: merge.ref_nf || '',\n    ambiente_nfse: merge.ambiente_nfse || '',\n    tipo_emissao_nfse: merge.tipo_emissao_nfse || 'nacional',\n    gerado_em: new Date().toISOString()\n  },\n  configuracao: {\n    usar_fallback_municipio_tomador_pela_prestacao: usarFallbackMunicipioTomadorPelaPrestacao,\n    exigir_municipio_tomador_quando_houver_endereco: exigirMunicipioTomadorQuandoHouverEndereco,\n    enviar_im_prestador: enviarImPrestador\n  },\n  origem_campos: {\n    codigo_opcao_simples_nacional: merge.codigo_opcao_simples_nacional ? 'tenant/input' : 'default_node',\n    regime_tributario_simples_nacional: merge.regime_tributario_simples_nacional ? 'tenant/input' : 'default_node',\n    regime_especial_tributacao: merge.regime_especial_tributacao ? 'tenant/input' : 'default_node',\n    codigo_tributacao_nacional_iss: merge.codigo_tributacao_nacional_iss\n      ? 'codigo_tributacao_nacional_iss'\n      : (merge.codigo_servico ? 'codigo_servico_fallback' : 'codigo_tributacao_nacional_iss_padrao'),\n    codigo_tributacao_municipal_iss: merge.codigo_tributacao_municipal_iss\n      ? 'codigo_tributacao_municipal_iss'\n      : (merge.codigo_tributario_municipio ? 'codigo_tributario_municipio' : 'nao_informado_ou_omitido'),\n    valor_servico: merge.valor ? 'input_usuario' : 'erro_ou_vazio',\n    data_competencia: merge.data ? 'input_usuario' : 'erro_ou_vazio',\n    municipio_tomador: origemMunicipioTomador || 'nao_informado'\n  },\n  entrada_bruta: {\n    cpf_cnpj: cpfCnpjFonte,\n    valor: merge.valor || '',\n    data: merge.data || '',\n    tomador_codigo_municipio: merge.tomador_codigo_municipio || merge.codigo_municipio_tomador || '',\n    tomador_cep: merge.tomador_cep || '',\n    tomador_logradouro: merge.tomador_logradouro || '',\n    tomador_numero: merge.tomador_numero || '',\n    tomador_complemento: merge.tomador_complemento || '',\n    tomador_bairro: merge.tomador_bairro || '',\n    tomador_uf: merge.tomador_uf || '',\n    tomador_email: merge.tomador_email || merge.email_tomador || '',\n    codigo_tributacao_municipal_iss: merge.codigo_tributacao_municipal_iss || '',\n    codigo_tributario_municipio: merge.codigo_tributario_municipio || '',\n    codigo_tributario_municipio_padrao: merge.codigo_tributario_municipio_padrao || '',\n    inscricao_municipal_prestador: merge.inscricao_municipal_prestador || ''\n  },\n  normalizacao: {\n    raw_doc: rawDoc,\n    cnpj_prestador: cnpjPrestador,\n    codigo_municipio_emissora: codigoMunicipioEmissora,\n    codigo_municipio_prestacao: codigoMunicipioPrestacao,\n    codigo_municipio_tomador: codigoMunicipioTomador,\n    origem_municipio_tomador: origemMunicipioTomador,\n    codigo_tributacao_nacional_iss: codigoTribNacionalIss,\n    codigo_tributacao_municipal_iss: codigoTribMunicipalIss,\n    valor_servico: valorServico,\n    valor_iss: valorIss,\n    data_competencia: dataCompetencia,\n    data_emissao: dataEmissao\n  },\n  decisoes_payload: {\n    usa_cnpj_tomador: rawDoc.length === 14,\n    usa_cpf_tomador: rawDoc.length === 11,\n    envia_codigo_municipio_tomador: temMunicipioTomadorValido,\n    envia_endereco_tomador: temMunicipioTomadorValido && temEnderecoTomador,\n    usou_fallback_municipio_tomador: origemMunicipioTomador === 'fallback_codigo_municipio_prestacao',\n    omite_endereco_tomador_por_falta_cmun: !temMunicipioTomadorValido && temEnderecoTomador,\n    envia_im_prestador: enviarImPrestador && !!inscricaoMunicipalPrestador,\n    envia_codigo_nbs: !!codigoNbs,\n    envia_codigo_tributacao_municipal_iss: !!codigoTribMunicipalIss,\n    envia_regime_tributario_simples_nacional: codigoOpcaoSimplesNacional === '3',\n    remove_totTrib: true,\n    remove_indicador_total_tributacao: true\n  },\n  warnings\n};\n\nreturn [\n  {\n    json: {\n      ...merge,\n      payload_focus: payloadFocus,\n      payload_focus_resumo: payloadFocusResumo,\n      payload_focus_debug: payloadFocusDebug\n    }\n  }\n];"
+      },
+      "id": "be83042b-dc33-49fb-b0a6-0e3200a0ebda",
+      "name": "AJUSTE SÊNIOR | Pré-validar Payload Focus1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1312,
+        320
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Entrada Simulada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Evolution": {
+      "main": [
+        [
+          {
+            "node": "Filtrar Evento Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entrada Simulada": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar Entrada": {
+      "main": [
+        [
+          {
+            "node": "Resolver Tenant SaaS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Contexto": {
+      "main": [
+        [
+          {
+            "node": "Ignorar Eco do Bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse IA": {
+      "main": [
+        [
+          {
+            "node": "Decidir Reuso de Contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Dados": {
+      "main": [
+        [
+          {
+            "node": "Cliente Confirmou?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cliente Confirmou?": {
+      "main": [
+        [
+          {
+            "node": "Validar Antes Emitir",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validar Dados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Antes Emitir": {
+      "main": [
+        [
+          {
+            "node": "Completo Para Emitir?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completo Para Emitir?": {
+      "main": [
+        [
+          {
+            "node": "Preparar Ref NF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mensagem Erro Confirmacao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tratar Retorno NF": {
+      "main": [
+        [
+          {
+            "node": "Atualizar Retorno NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gerar Mensagem NF Emitida": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio NF Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensagem Erro Confirmacao": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio NF Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Dados": {
+      "main": [
+        [
+          {
+            "node": "Dados Completos?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dados Completos?": {
+      "main": [
+        [
+          {
+            "node": "Gerar Mensagem Confirmacao",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gerar Mensagem Faltantes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gerar Mensagem Confirmacao": {
+      "main": [
+        [
+          {
+            "node": "Salvar Contexto Confirmacao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar Contexto Confirmacao": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio WhatsApp Confirmacao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gerar Mensagem Faltantes": {
+      "main": [
+        [
+          {
+            "node": "Salvar Contexto Faltantes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar Contexto Faltantes": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio WhatsApp Faltantes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Prompt IA": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Classificar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidir Reuso de Contexto": {
+      "main": [
+        [
+          {
+            "node": "Merge Dados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Envio WhatsApp Confirmacao": {
+      "main": [
+        [
+          {
+            "node": "Pode Enviar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Envio WhatsApp Faltantes": {
+      "main": [
+        [
+          {
+            "node": "Pode Enviar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filtrar Evento Webhook": {
+      "main": [
+        [
+          {
+            "node": "Evento Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evento Válido?": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Entrada",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar Evento Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emitir NF Focus": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Inicializar Polling NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Ref NF": {
+      "main": [
+        [
+          {
+            "node": "Salvar Solicitacao NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar Status NF Focus": {
+      "main": [
+        [
+          {
+            "node": "Tratar Retorno NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NF Autorizada?": {
+      "main": [
+        [
+          {
+            "node": "Gerar Mensagem NF Emitida",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NF Com Erro?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gerar Mensagem NF Em Processamento": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio NF Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contexto Em Processamento?": {
+      "main": [
+        [
+          {
+            "node": "Ignorar Contexto Em Processamento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preparar Prompt IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar Contexto Processando NF": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Restaurar Contexto Processando",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ignorar Eco do Bot": {
+      "main": [
+        [
+          {
+            "node": "Eco do Bot?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eco do Bot?": {
+      "main": [
+        [
+          {
+            "node": "Ignorar Evento Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Contexto Em Processamento?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Envio NF Cliente": {
+      "main": [
+        [
+          {
+            "node": "Enviar NF Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar NF Cliente": {
+      "main": [
+        [
+          {
+            "node": "Limpar contexto após sucesso NF?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limpar contexto após sucesso NF?": {
+      "main": [
+        [
+          {
+            "node": "Limpar Contexto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Salvar Solicitacao NF": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Pré-validar Payload Focus1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar Retorno NF": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Restaurar Contexto Pós-DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Classificar Erro Emissão": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Salvar Contexto Erro Emissão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Salvar Contexto Erro Emissão": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Restaurar Contexto Erro Emissão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NF Com Erro?": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Classificar Erro Emissão",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Continuar Polling?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Inicializar Polling NF": {
+      "main": [
+        [
+          {
+            "node": "Aguardar Processamento NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Restaurar Contexto Pós-DB": {
+      "main": [
+        [
+          {
+            "node": "NF Autorizada?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Restaurar Contexto Erro Emissão": {
+      "main": [
+        [
+          {
+            "node": "Preparar Envio NF Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Continuar Polling?": {
+      "main": [
+        [
+          {
+            "node": "AJUSTE SÊNIOR | Incrementar Polling NF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Salvar Contexto Processando NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Incrementar Polling NF": {
+      "main": [
+        [
+          {
+            "node": "Aguardar Processamento NF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Restaurar Contexto Processando": {
+      "main": [
+        [
+          {
+            "node": "Gerar Mensagem NF Em Processamento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguardar Processamento NF": {
+      "main": [
+        [
+          {
+            "node": "Consultar Status NF Focus",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pode Enviar?": {
+      "main": [
+        [
+          {
+            "node": "Enviar WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolver Tenant SaaS": {
+      "main": [
+        [
+          {
+            "node": "Aplicar Tenant + Contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aplicar Tenant + Contexto": {
+      "main": [
+        [
+          {
+            "node": "Redis | Marcar Debounce Atual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Marcar Debounce Atual": {
+      "main": [
+        [
+          {
+            "node": "Redis | Empilhar Mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Empilhar Mensagem": {
+      "main": [
+        [
+          {
+            "node": "Aguardar Debounce SaaS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguardar Debounce SaaS": {
+      "main": [
+        [
+          {
+            "node": "Redis | Ler Debounce Atual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Ler Debounce Atual": {
+      "main": [
+        [
+          {
+            "node": "Mesclar Debounce Atual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Última Execução Debounce?": {
+      "main": [
+        [
+          {
+            "node": "Redis | Obter Buffer Mensagens",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignorar Debounce Antigo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Obter Buffer Mensagens": {
+      "main": [
+        [
+          {
+            "node": "Mesclar Buffer Debounce",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consolidar Mensagens Debounce": {
+      "main": [
+        [
+          {
+            "node": "Redis | Limpar Buffer Mensagens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Limpar Buffer Mensagens": {
+      "main": [
+        [
+          {
+            "node": "Redis | Limpar Debounce Atual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis | Limpar Debounce Atual": {
+      "main": [
+        [
+          {
+            "node": "Buscar Contexto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mesclar Debounce Atual": {
+      "main": [
+        [
+          {
+            "node": "Última Execução Debounce?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mesclar Buffer Debounce": {
+      "main": [
+        [
+          {
+            "node": "Consolidar Mensagens Debounce",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Classificar": {
+      "main": [
+        [
+          {
+            "node": "Parse IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AJUSTE SÊNIOR | Pré-validar Payload Focus1": {
+      "main": [
+        [
+          {
+            "node": "Emitir NF Focus",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a4e52d14-8c2c-4be4-a2f8-27da52bd1813",
+  "meta": {
+    "instanceId": "cd1056b257a550d4f12aee694de11eca6cf550545a3dc0bc5f8565ff96227226"
+  },
+  "id": "VMBOla7CBeRq9Bdd",
+  "tags": []
+}

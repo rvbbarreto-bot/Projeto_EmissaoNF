@@ -1,0 +1,30 @@
+# Núcleo compartilhado por todos os ramos (merge sobre este arquivo)
+version: 1
+
+terminology:
+  staff_label: "Profissional"
+  contact_label: "Contato"
+  appointment_label: "Agendamento"
+
+features:
+  kanban: true
+  dashboard: true
+  follow_up_automation: true
+
+ia:
+  humanization:
+    locale: "pt-BR"
+    formality: "moderada"        # moderada | formal | informal_leve
+    empathy_markers: true        # reconhecer emoção sem diagnosticar
+    max_sentence_length: 220
+    avoid_robotic_phrases:
+      - "Como posso ajudá-lo hoje"
+      - "Entendido. Processando"
+      - "Segue abaixo"
+    preferred_openings:
+      - "Olá, tudo bem? Sou o assistente virtual da equipe."
+      - "Oi, obrigado por falar conosco."
+
+compliance:
+  disclaimers_required: true
+  block_unqualified_professional_advice: true

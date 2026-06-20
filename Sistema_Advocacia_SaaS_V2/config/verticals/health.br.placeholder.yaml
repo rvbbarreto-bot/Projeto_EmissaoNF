@@ -1,0 +1,22 @@
+# Placeholder — Saúde (Brasil): exige validação regulatória + DPO antes de produção
+extends: base.default.yaml
+version: 0
+
+vertical_key: health
+
+terminology:
+  staff_label: "Profissional de saúde"
+  contact_label: "Paciente / usuário"
+  appointment_label: "Consulta"
+
+ia:
+  humanization:
+    formality: "formal"
+    tone_notes: |
+      - Nunca inferir diagnóstico ou tratamento.
+      - Priorizar acolhimento e encaminhamento a profissional habilitado.
+      - Linguagem clara, sem termos técnicos não explicados.
+
+compliance:
+  clinical_data_minimization: true
+  notes: "Definir bases legais LGPD + saúde; fluxos de consentimento; retenção — FORA DO ESCOPO DESTE YAML."

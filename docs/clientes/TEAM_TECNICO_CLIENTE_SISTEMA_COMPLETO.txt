@@ -1,0 +1,562 @@
+================================================================================
+  DESCRICAO TECNICA COMPLETA DO SISTEMA (SaaS Core + integracao emissao NF)
+  Audiencia: equipa tecnica do cliente (TI, integradores, seguranca, DBAs)
+  Formato: texto simples (UTF-8). Repositorio: automacao-cobranca-saas-core
+================================================================================
+
+INDICE
+------
+1. Visao geral e papel do sistema
+2. Stack tecnologica e como executar
+3. Arquitetura HTTP (rotas publicas vs internas vs portal)
+4. Multi-tenant, sessao Postgres e seguranca
+5. Modulos funcionais (detalhe)
+6. Fluxo completo: inicio ao fim (cenarios)
+7. Base de dados e migracoes (ordem e responsabilidade)
+8. n8n, workflows e governanca Wave 1 (pre-emissao)
+9. Motor fiscal interno (calculo seguro)
+10. Jobs, CI, testes e verificacao manual
+11. Variaveis de ambiente (referencia)
+12. Glossario e documentos relacionados no repositorio
+
+
+================================================================================
+1. VISAO GERAL E PAPEL DO SISTEMA
+================================================================================
+
+O projeto entrega um servico HTTP (API Node.js / Express) denominado no codigo
+como "automacao-cobranca-saas-core". Ele concentra:
+
+  - Tenancy multi-tenant com resolucao de tenant por header ou identificador.
+  - Autenticacao JWT com papies (RBAC) para rotas /v1 protegidas.
+  - Cobrancas (billing) com idempotencia e transacoes por tenant no Postgres.
+  - Inbox de webhooks (rececao assincrona + processamento e atualizacao de
+    estado de cobranca quando aplicavel).
+  - Portal (leitura/escrita limitada) para cliente final: login com senha,
+    listagem de cobrancas, clientes do portal, notas fiscais em resumo,
+    conforme migrações portal.*.
+  - APIs INTERNAS sem exposicao no OpenAPI publico:
+      * Motor fiscal "seguro" (anti-quebra) para uso por orquestrador (n8n).
+      * Governanca de emissao NFS-e Wave 1: pre-check antes do envio ao
+        provedor de emissao (ex.: Focus), checklist fiscal, aceite de termos.
+      * Admin interno operacional (health, tenants, suspensao, metricas,
+        auditoria fiscal, criacao de tenant automacao, import CSV matriz).
+
+A emissao propriamente dita da NFS-e (integracao Focus, PDF, prefeitura) NAO
+esta implementada dentro deste repositorio como servico unico: o desenho
+assume orquestracao externa (tipicamente n8n) que chama APIs internas de
+fiscal e de governanca e depois o sistema legado de emissao. Este documento
+descreve o que o SaaS core faz e como encaixa nesse fluxo.
+
+
+================================================================================
+2. STACK TECNOLOGICA E COMO EXECUTAR
+================================================================================
+
+Linguagem: TypeScript
+Runtime: Node.js 20+ (recomendado 22)
+Framework HTTP: Express 4
+Base de dados: PostgreSQL (driver pg, pool configuravel)
+Auth: JWT (jsonwebtoken), senhas portal com bcryptjs
+Validacao: Zod (em partes do dominio)
+
+Scripts principais (package.json):
+  npm install          - dependencias
+  npm run check        - TypeScript (tsc --noEmit)
+  npm test             - testes unitarios (exclui *.integration.test.ts)
+  npm run test:ci      - check + cobertura Vitest
+  npm run dev          - API em watch (tsx src/server.ts)
+  npm run build        - emite JavaScript em dist/
+  npm start            - node dist/server.js
+  npm run migrate      - aplicador de migracoes SQL (db/migrations)
+  npm run job:webhook-inbox - processa fila de webhooks pendentes (cron/n8n)
+  npm run seed:portal  - seed de utilizadores portal (quando aplicavel)
+  npm run verify:pre-emit - smoke do gate pre-emissao (staging)
+
+Porta padrao: PORT=3333
+
+Arranque em producao: o ficheiro src/server.ts chama assertProductionEnvOrThrow()
+antes de subir o servidor; variaveis criticas devem estar definidas em
+producao (ver platform/boot/validate-production-env.ts no codigo).
+
+
+================================================================================
+3. ARQUITETURA HTTP (ROTAS PUBLICAS VS INTERNAS VS PORTAL)
+================================================================================
+
+Todas as respostas JSON devem ser consideradas contratos de integracao; em
+caso de erro generico, o router global devolve 500 com { error, message }.
+
+3.1 Middleware global (aplicacao Express)
+-----------------------------------------
+Ordem relevante:
+  1) correlationIdMiddleware  - gera ou propaga x-correlation-id para rastreio
+  2) optionalPortalCorsMiddleware - CORS opcional em rotas portal (env CORS)
+
+3.2 Rotas SEM prefixo /v1 (montadas na raiz da app)
+---------------------------------------------------
+GET  /health
+     - Health publico leve (nao exige DB). JSON: status, service.
+
+GET  /v1/openapi.json
+     - Documento OpenAPI gerado em codigo (buildOpenApiDocument). Contratos
+       das rotas PUBLICAS /v1 expostas para integradores.
+
+Rotas INTERNAS (sem tenant JWT da aplicacao SaaS; autenticacao propria):
+
+  /internal/fiscal/*
+     - Header: x-internal-key = FISCAL_INTERNAL_KEY
+     - Corpo JSON conforme rota.
+
+  /internal/emission-governance/*
+     - Header: x-internal-key = INTERNAL_AUTOMACAO_KEY OU, se vazio,
+       FISCAL_INTERNAL_KEY (mesmo valor que na API).
+     - Recomendado: x-correlation-id (UUID) em todas as chamadas.
+
+  /internal/admin/*
+     - Header: x-platform-admin-token = PLATFORM_ADMIN_TOKEN
+     - Operacoes administrativas Exeq / plataforma (nao sao do tenant cliente
+       no sentido JWT /v1).
+
+3.3 Rotas /v1 (API versionada)
+------------------------------
+Middleware: express.json ate 2 MB no router v1.
+
+Sub-arvore /v1/portal  (createPortalRouter)
+  - Montada ANTES de tenantResolutionMiddleware.
+  - Motivo: portal resolve tenant automacao + membership em portal.*, nao
+    apenas public.tenants por slug da mesma forma que o resto /v1.
+  - Inclui login com email/senha/tenant_id, tokens mock em nao-producao,
+    rotas protegidas com JWT + portalAutomacaoTenantMiddleware +
+    portalMembershipMiddleware.
+
+Depois: tenantResolutionMiddleware (asyncHandler)
+  - Exige identificacao do tenant para as rotas abaixo.
+  - Origem do tenant: header x-tenant-id (UUID ou slug), ou outro candidato
+    definido em getTenantRawCandidate (ver codigo em platform/tenancy).
+
+Rotas montadas apos resolucao de tenant:
+  /v1/auth/*     - token mock (so nao-producao), /me, exemplos RBAC
+  /v1/tenants/*  - provisionamento mock (contrato ate persistencia completa)
+  /v1/billing/*  - cobrancas (JWT + roles)
+  /v1/inbox/*    - webhooks (entrada pode usar X-Webhook-Secret opcional)
+
+Erro de tenant: 400 tenant_resolution_failed ou 404 unknown_tenant.
+
+
+================================================================================
+4. MULTI-TENANT, SESSAO POSTGRES E SEGURANCA
+================================================================================
+
+4.1 Resolucao de tenant
+-----------------------
+tenantResolutionMiddleware:
+  - Le o "candidato" bruto (ex.: x-tenant-id).
+  - resolveTenantUuid(raw) consulta Postgres (public.tenants ou equivalente
+    conforme implementacao) e preenche req.tenantContext = { tenantId, slug? }.
+
+4.2 Sessao por tenant nas transacoes
+------------------------------------
+withTenantTransaction(tenantId, callback):
+  - Obtem cliente do pool, executa setTenantSession(client, tenantId) que faz
+    SELECT set_config('app.tenant_id', $tenantId, true) no Postgres.
+  - Garante que queries subsequentes na mesma transacao veem o contexto de
+    tenant (compativel com RLS / politicas se existirem nas migracoes).
+
+4.3 JWT e RBAC
+--------------
+authJwtMiddleware valida Authorization: Bearer <token>.
+
+signAccessToken / payload tipico:
+  - sub: identificador do utilizador (ou app_user no portal)
+  - tid: tenant (UUID)
+  - roles: lista de strings (ex.: owner, admin, finance, ...)
+
+requireRoles(...) nas rotas billing e exemplos auth.
+
+4.4 Segredos
+------------
+Nunca commitar .env. Ver .env.example na raiz:
+  JWT_SECRET, DATABASE_URL, chaves internas, PLATFORM_ADMIN_TOKEN,
+  WEBHOOK_INBOX_SECRET (opcional), CORS em portal, etc.
+
+
+================================================================================
+5. MODULOS FUNCIONAIS (DETALHE)
+================================================================================
+
+5.1 identity-access (auth)
+--------------------------
+Rotas em /v1/auth:
+  POST /v1/auth/token/mock  (apenas NODE_ENV != production)
+       - Exige tenantContext ja resolvido.
+       - Emite JWT de desenvolvimento com role owner.
+
+  GET /v1/auth/me
+       - Com JWT: devolve tenantContext, authContext, correlation_id.
+
+  GET /v1/auth/admin-only
+       - Exemplo de RBAC: apenas roles owner ou admin.
+
+JWT: ver jwt-service.ts (algoritmo, expiracao, claims).
+
+5.2 tenant-provisioning
+-----------------------
+POST /v1/tenants/provision/mock
+  - Autenticado, roles owner ou admin.
+  - Nao persiste tenant completo de producao: devolve payload de contrato
+    (buildProvisionMockPayload) incluindo strict_emission_enabled_default
+    quando commercial_pilot_assisted (alinhado RD-01 / seed).
+
+5.3 billing-core
+----------------
+POST /v1/billing/charges
+  - Roles: owner, admin, finance, service_account
+  - withTenantTransaction + createChargeUseCase
+  - 201 se inseriu nova cobranca; 200 se idempotente (ja existia mesma chave)
+  - 422 validation_error com issues
+  - 409 unique_violation em duplicidade de referencia/idempotency
+
+GET /v1/billing/charges?limit=
+  - Lista cobrancas do tenant (limite capped).
+
+Dominio Charge: ver src/modules/billing-core/domain/charge.ts e repositorio.
+
+5.4 inbox (webhooks)
+--------------------
+POST /v1/inbox/webhooks
+  - Nao usa JWT; pode usar header x-webhook-secret se WEBHOOK_INBOX_SECRET
+    estiver definido (comparacao constant-time implicita por igualdade).
+  - Exige tenant resolvido (tenantResolutionMiddleware).
+  - Corpo: JSON livre (payload). Campos opcionais: source, external_event_id
+    (ou header x-external-event-id).
+  - insertWebhookInbox: deduplicacao por (tenant, external_event_id) quando
+    aplicavel; resposta 202 accepted ou 200 deduplicated.
+
+POST /v1/inbox/webhooks/process-pending?limit=
+  - JWT + roles owner/admin/finance/service_account
+  - processPendingWebhooksForTenant: processa fila e pode atualizar estado
+    de cobranca conforme regras do processador (ver application).
+
+Job CLI: npm run job:webhook-inbox
+  - Percorre tenants active em public.tenants (ou filtro env) e processa
+    webhooks pendentes em batch.
+
+5.5 portal-read (portal cliente / escritorio)
+----------------------------------------------
+Montado em /v1/portal.
+
+Fluxo de autenticacao portal:
+  1) POST login (email, password, tenant_id) -> consulta portal.app_user +
+     portal.membership -> bcrypt verify -> JWT (roles owner no token portal).
+  2) Rotas protegidas: JWT + resolucao tenant automacao + membership.
+
+Rotas HTTP do portal (prefixo /v1/portal — ver portal-router.ts):
+  POST /v1/portal/auth/login              — email, password, tenant_id -> JWT
+  POST /v1/portal/auth/token/mock        — apenas nao-producao
+  GET  /v1/portal/auth/me                  — JWT + contexto
+  GET  /v1/portal/notas-fiscais            — resumo NF por tenant
+  GET  /v1/portal/cobrancas                — listagem paginada
+  POST /v1/portal/cobrancas              — criar cobranca (portal)
+  PATCH /v1/portal/cobrancas/:chargeId   — atualizar campos permitidos
+  GET  /v1/portal/clientes                 — listagem paginada
+  POST /v1/portal/clientes                 — criar cliente portal
+  PATCH /v1/portal/clientes/:clienteId     — atualizar cliente
+  GET  /v1/portal/clientes/:clienteId/cobrancas — cobrancas por cliente
+
+Todas as rotas "protected" acima exigem JWT de portal + middlewares de tenant
+automacao e membership.
+
+CORS: optionalPortalCorsMiddleware para frontends (ex.: Lovable) em dev;
+  em producao definir NODE_ENV=production e CORS_ORIGIN.
+
+5.6 fiscal-engine (interno)
+---------------------------
+POST /internal/fiscal/calculate-safe
+  - Requer FISCAL_INTERNAL_KEY no header x-internal-key.
+  - Corpo: { input (sem mode), policy } onde policy e TenantFiscalPolicy
+    validada por parseTenantFiscalPolicy.
+  - SafeFiscalEngine.calculateSafe: calculo com anti-quebra, fallbacks
+    documentados (ex.: RTC rates em falta -> legado com motivo em log).
+  - Resposta: resultado fiscal seguro (ver domain fiscal-safe-result).
+
+Estrategias / motor: tax-engine, strategies (legado nacional, RTC 2026, etc.).
+
+5.7 nf-emissao (governanca emissao Wave 1)
+------------------------------------------
+Router: /internal/emission-governance
+
+POST /pre-emit-check
+  Body: { automacao_tenant_id, cnpj_emissor }
+  Fluxo evaluatePreEmitGate:
+    - Normaliza CNPJ/CPF (11 ou 14 digitos).
+    - Carrega tenant em automacao.tenants (strict, termos, fallback municipio).
+    - Se strict_emission_enabled = false -> ok: true, skipped_reason strict_off.
+    - Se strict = true: exige template de checklist publicado, conclusao de
+      checklist para a versao ativa com itens obrigatorios ok, e termos
+      aceites (terms_of_service_*).
+    - Resposta sempre HTTP 200 com JSON ok true/false e blocked_codes quando
+      bloqueado (nao e 403: e decisao de negocio em 200).
+
+POST /checklist-completion
+  - Grava respostas validadas contra template (validate-checklist-answers).
+
+POST /accept-terms
+  - UPDATE em automacao.tenants com versao e timestamp de aceite.
+
+Erros infra: 503 automacao_unavailable se schema/migracoes em falta; 401 se
+chave interna errada; 503 se chave nao configurada (governance_internal_disabled).
+
+5.8 platform-admin (interno)
+----------------------------
+Router: /internal/admin
+
+GET  /health          - ping DB + latencia
+GET  /tenants         - lista public.tenants (limite)
+POST /tenants/:id/suspend - suspende tenant (UUID)
+POST /automacao-tenants   - cria linha automacao.tenants (slug, nome, piloto)
+GET  /metrics             - uptime, memoria, ping DB
+GET  /fiscal-audit-log    - lista automacao.fiscal_audit_log (filtros opcionais)
+POST /fiscal-matrix/csv-preview - valida CSV matriz (B.2) sem gravar
+POST /fiscal-matrix/csv-apply   - upsert linhas matriz (requer mig. 013)
+
+5.9 fiscal-matrix (biblioteca)
+--------------------------------
+resolve-parameter-matrix.ts: classifica 0 / 1 / >1 linhas para competencia.
+parse-fiscal-matrix-csv.ts: parser CSV para importacao admin.
+
+5.10 nf-emissao / descricao vs competencia (V12)
+------------------------------------------------
+descricao-competencia-check.ts + testes: politica por tenant para alinhar
+descricao de servico e competencia (off / warn / block). Espelhada no n8n
+via script de patch (ver EXECUCAO.md secao manutencao TS <-> n8n).
+
+
+================================================================================
+6. FLUXO COMPLETO: INICIO AO FIM (CENARIOS)
+================================================================================
+
+CENARIO A — Integrador chama API SaaS multi-tenant (cobranca)
+-------------------------------------------------------------
+1. Cliente HTTP envia pedido a https://<host>/v1/billing/charges
+2. Inclui header x-tenant-id: <slug ou UUID do tenant public.tenants>
+3. tenantResolutionMiddleware resolve UUID e anexa tenantContext
+4. Inclui Authorization: Bearer <JWT> obtido previamente (fluxo de login do
+   IdP do produto OU /v1/auth/token/mock apenas em desenvolvimento)
+5. billingRouter verifica roles (ex.: finance)
+6. withTenantTransaction executa set_config app.tenant_id e insere cobranca
+7. Resposta 201 com charge ou 200 idempotent
+
+CENARIO B — Webhook de gateway de pagamento -> atualizacao de cobranca
+-----------------------------------------------------------------------
+1. Sistema externo (n8n) POST /v1/inbox/webhooks com x-tenant-id + payload JSON
+2. Opcional: x-webhook-secret se configurado
+3. Webhook gravado na fila (inbox) por tenant
+4. Processamento:
+   - Via API: POST /v1/inbox/webhooks/process-pending (JWT)
+   - OU job: npm run job:webhook-inbox em horario agendado
+5. processPendingWebhooksForTenant interpreta payload e pode atualizar estado
+   da cobranca (ver codigo process-webhook-inbox.ts e parse-webhook-charge)
+
+CENARIO C — Portal: cliente consulta cobrancas e NF resumo
+----------------------------------------------------------
+1. Front chama POST /v1/portal/... login com email, password, tenant_id
+2. Recebe JWT
+3. Chamadas subsequentes: Authorization + headers exigidos pelo portal
+   middleware (tenant automacao + membership)
+4. Listagens usam repositorios portal + ligacao a billing / NF conforme dados
+
+CENARIO D — Emissao NFS-e com governanca (Wave 1) + motor fiscal (n8n)
+----------------------------------------------------------------------
+Este e o fluxo "ponta a ponta" desejado em producao quando o escritorio emite NF.
+
+Fase 0 — Pre-requisitos de dados (operacao / BD):
+  - Tenant em automacao.tenants existente; public.tenants e links conforme
+    migracoes 008 etc.
+  - Se modo estrito: checklist concluido (POST checklist-completion) e
+    termos aceites (POST accept-terms) para o tenant e CNPJ emissor.
+  - Matriz fiscal (opcional Wave 2): linhas em fiscal_parameter_matrix_row
+    apos mig. 013 e import CSV admin se aplicavel.
+
+Fase 1 — Orquestracao (n8n) prepara dados da NF (tomador, valores, servico...)
+
+Fase 2 — Motor fiscal (opcional mas recomendado):
+  POST /internal/fiscal/calculate-safe
+  - x-internal-key: FISCAL_INTERNAL_KEY
+  - Corpo com input fiscal + policy do tenant
+  - Resposta estruturada sem derrubar o fluxo por excecao nao tratada
+
+Fase 3 — Gate pre-emissao (OBRIGATORIO na arquitetura Wave 1 piloto):
+  - No n8n, ANTES do no "Emitir NF Focus" (ou equivalente), executar snippet
+    workflows/snippets/wave1-governance-gate.js (no Code node) OU chamada HTTP
+    equivalente:
+      POST /internal/emission-governance/pre-emit-check
+      Headers: x-internal-key, x-correlation-id, Content-Type application/json
+      Body: { "automacao_tenant_id": "<id>", "cnpj_emissor": "<14 digitos>" }
+  - Se resposta ok: false -> NAO chamar Focus; encaminhar mensagem ao
+    operador/cliente (campo mensagem_saida no snippet).
+
+Fase 4 — Ramificacao no n8n:
+  - No IF: condicao governance_ok === true (ver docs/internal/N8N_INTEGRACAO_WAVE1.md)
+  - Ramo true: segue para emissao no sistema Focus (fora deste repo)
+  - Ramo false: notificacao / ticket / fim controlado
+
+Fase 5 — Pos-emissao (fora deste core ou integrado n8n):
+  - Registos em auditoria, envio ao cliente, conciliacao, etc.
+
+CENARIO E — Operador Exeq: admin interno e matriz
+-------------------------------------------------
+1. Definir PLATFORM_ADMIN_TOKEN na API
+2. GET /internal/admin/health para validar DB
+3. POST /internal/admin/automacao-tenants para criar tenant piloto
+4. POST /internal/admin/fiscal-matrix/csv-preview com CSV homologado
+5. POST /internal/admin/fiscal-matrix/csv-apply na janela de mudanca
+6. GET /internal/admin/fiscal-audit-log para suporte a incidentes
+
+
+================================================================================
+7. BASE DE DADOS E MIGRACOES (ORDEM E RESPONSABILIDADE)
+================================================================================
+
+Os ficheiros SQL vivem em db/migrations/. A ordem numerica importa.
+
+Lista observada no repositorio (nomes podem evoluir; confirmar na pasta):
+  001_init_multi_tenant_rls.sql
+  002_automacao_tenant_fiscal.sql
+  003_automacao_indexes_perf.sql
+  004_portal_web_multiescritorio.sql / variantes fix portal
+  005_corretora_seguros_fiscal.sql
+  006_v11a_fiscal_audit_log.sql
+  007_descricao_competencia_check.sql
+  008_portal_billing_tenant_link.sql
+  009_portal_cliente.sql
+  010_webhook_inbox_processing.sql
+  011_portal_app_user_password_hash.sql
+  012_wave1_governance_checklist_strict_terms.sql
+  013_fiscal_parameter_matrix_stub.sql
+
+Schemas relevantes (conceito):
+  public.*        - tenants SaaS, cobrancas multi-tenant, RLS conforme 001
+  automacao.*     - tenants automacao, governanca, auditoria fiscal, matriz
+  portal.*        - utilizadores portal, membership, clientes portal
+
+O mesmo servidor Postgres e tipicamente partilhado entre API e n8n (queries
+diretas no n8n), por isso a governanca e consistente entre servicos.
+
+Script auxiliar CI: scripts/governance-integration-init.sql para testes de
+integracao do gate Wave 1.
+
+
+================================================================================
+8. N8N, WORKFLOWS E GOVERNANCA WAVE 1
+================================================================================
+
+Workflow V12 (descricao x competencia):
+  - Import no n8n: workflows/Emissor_NF_V12_Descricao_Competencia.json
+  - Outras versoes no mesmo diretorio (ex.: Emissor_NF_V11A_Estavel.json,
+    Emissor_NF_V10_RTC_Fiscal.json) para contexto historico — alinhar com o
+    ambiente do cliente qual JSON esta em producao.
+  - Apos migracao 007, policy por tenant: descricao_competencia_check =
+    off | warn | block.
+
+Snippet governanca (gate):
+  - workflows/snippets/wave1-governance-gate.js
+  - Variaveis de ambiente no n8n: SAAS_CORE_BASE_URL, INTERNAL_AUTOMACAO_KEY
+    ou FISCAL_INTERNAL_KEY
+  - Entrada: JSON do fluxo com tenant_id (automacao) e CNPJ emissor em campos
+    reconhecidos pelo snippet
+  - Saida: governance_ok, governance_pre_emit, mensagem_saida, etc.
+
+Documentacao:
+  docs/internal/N8N_INTEGRACAO_WAVE1.md
+  docs/internal/API_WAVE1_GOVERNANCE.md
+  docs/support/FISCAL_GOVERNANCE_CODES_GLOSSARY_V1.md
+
+
+================================================================================
+9. MOTOR FISCAL INTERNO (CALCULO SEGURO)
+================================================================================
+
+Objetivo: expor calculo fiscal de forma previsivel para o n8n sem quebrar o
+fluxo por excecoes de dominio nao tratadas.
+
+Entrada: FiscalEngineInput (sem mode no body; mode vem da policy) + TenantFiscalPolicy
+Saida: estrutura "safe" com indicacao de fallback, logs internos FISCAL_*, etc.
+
+Politicas e estrategias: ver src/modules/fiscal-engine/ (RTC declarativo 2026,
+legado NFS-e nacional, tax-engine, fiscal-policy-factory).
+
+
+================================================================================
+10. JOBS, CI, TESTES E VERIFICACAO MANUAL
+================================================================================
+
+CI (GitHub Actions): npm run test:ci + job Postgres com governance integration.
+
+Testes locais:
+  npm test
+  npm run test:integration (requer DATABASE_URL e seeds conforme testes)
+
+Verificacao gate staging:
+  npm run verify:pre-emit
+  (variaveis VERIFY_* e URL/chave — ver .env.example)
+
+Cobertura: thresholds definidos em vitest.config.ts (ex.: linhas ~91%).
+
+
+================================================================================
+11. VARIAVEIS DE AMBIENTE (REFERENCIA RESUMIDA)
+================================================================================
+
+Obrigatorias tipicas em runtime com DB:
+  DATABASE_URL
+  JWT_SECRET
+
+API / portas:
+  PORT (default 3333)
+
+Internas:
+  FISCAL_INTERNAL_KEY       — /internal/fiscal/*
+  INTERNAL_AUTOMACAO_KEY  — /internal/emission-governance/* (fallback FISCAL)
+  PLATFORM_ADMIN_TOKEN    — /internal/admin/*
+
+Webhook inbox opcional:
+  WEBHOOK_INBOX_SECRET — valida x-webhook-secret em POST /v1/inbox/webhooks
+
+Job webhooks:
+  WEBHOOK_PROCESS_TENANT_IDS, WEBHOOK_PROCESS_LIMIT (ver EXECUCAO.md)
+
+Portal / CORS:
+  NODE_ENV, CORS_ORIGIN
+  SEED_COMMERCIAL_PILOT_ASSISTED (seed portal / strict default)
+
+
+================================================================================
+12. GLOSSARIO E DOCUMENTOS RELACIONADOS NO REPOSITORIO
+================================================================================
+
+SaaS core       — este servico Node (API).
+Tenant public   — registo em public.tenants (UUID) para rotas /v1 padrao.
+Tenant automacao — registo em automacao.tenants para governanca emissao.
+JWT             — Bearer token com tid (tenant) e roles.
+RLS             — Row Level Security no Postgres (migracao 001 e seguintes).
+Wave 1          — pacote governanca pre-emissao + checklist + termos + admin.
+Focus           — sistema externo de emissao NFS-e (referencia de integracao).
+
+Documentos uteis (caminhos relativos ao repo):
+  EXECUCAO.md
+  README.md
+  docs/internal/API_WAVE1_GOVERNANCE.md
+  docs/internal/API_MATRIZ_FISCAL_CSV_B2.md
+  docs/internal/N8N_INTEGRACAO_WAVE1.md
+  docs/internal/PO_PRIORIDADE_POS_APROVACAO_CLIENTE.md
+  docs/governance/DECISAO_MODO_ESTRITO.md
+  docs/governance/CHECKLIST_FISCAL_TEMPLATE_V1.md
+  docs/legal/TERMOS_PRODUTO_V0-INTERNO.md
+  docs/staging/STAGING.md (se existir no clone)
+  docs/project/PLANILHA_DESENVOLVIMENTO_CONSOLIDADO.csv
+
+================================================================================
+FIM DO DOCUMENTO. Para duvidas de implementacao, o codigo-fonte em src/ e a
+suites em tests/ sao a fonte de verdade apos este resumo.
+================================================================================

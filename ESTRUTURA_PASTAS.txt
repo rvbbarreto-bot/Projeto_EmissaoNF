@@ -1,0 +1,16 @@
+Pastas do projeto (visao geral)
+===============================
+
+Projeto_EmissaoNF  (esta pasta — workspace Cursor)
+  - PRD, documentacao, fluxos n8n legados (ex.: Emissor NF), JSON de teste da API Cobranca.
+  - Arquivo para importar no n8n: n8n-cobranca-inbox-teste.json
+
+Projeto_CobrançaAutomatica  (pasta irma em Exeq)
+  - Codigo-fonte da API SaaS (Node/TypeScript): cobranca, inbox, migrations, Dockerfile.
+  - Mesmo JSON n8n pode existir aqui como copia; a referencia principal para o import e a desta pasta (Projeto_EmissaoNF) se voce trabalha neste workspace.
+
+C:\Projetos  (Docker no Windows)
+  - docker-compose.yml + docker-compose.override.yml: n8n, Evolution, Postgres, Redis, API cobranca em container.
+  - Opcional: subpasta Projeto_CobrançaAutomatica com copia do codigo para o Docker build (scripts .cmd la).
+
+Resumo: codigo da API = Projeto_CobrançaAutomatica; infra Docker = C:\Projetos; JSON n8n e PRD = Projeto_EmissaoNF.
